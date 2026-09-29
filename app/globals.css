@@ -1,0 +1,433 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/*
+ * 主题系统
+ * --------
+ * 界面不再只有「主题色」，而是一整套主题（Notion / Codex / VSCode / Anthropic / Comet）。
+ * :root 定义默认主题 redscope（暖灰 + 珊瑚红）的全部语义令牌；其余主题通过
+ * html[data-theme='…'] 覆盖同一组令牌。业务代码里不允许出现裸色值，一律引用这些变量：
+ *
+ *   表面    --background（页面底） --card（卡片） --surface-subtle（浅内衬/hover）
+ *           --surface-inset（内嵌面板/表头/代码块）
+ *   边框    --border --border-strong --border-faint
+ *   文字    --foreground（标题/强调） --text-body --text-secondary
+ *           --muted-foreground（说明） --text-faint（占位/最弱）
+ *   实色块  --primary（深色按钮/头像/选中分段） --primary-foreground
+ *   品牌    --brand-accent --brand-accent-strong --brand-accent-tint
+ *   状态    --status-good(-text/-tint) --status-critical(-text/-tint) --status-warn(-text/-tint/-border)
+ *   图表    --viz-series-1(-strong/-tint) --viz-context --viz-muted --viz-grid
+ *           --viz-baseline --viz-axis-text --viz-marker
+ *   阴影    --surface-card-shadow(-hover/-active)
+ * 主题/字号是用户在「设置」页可调的展示偏好，ThemeSettingsApplier 在客户端从后端读到
+ * 设置后在 documentElement 上设置 data-theme 与 --app-font-size。
+ */
+:root {
+  color-scheme: light;
+
+  /* —— 表面 —— */
+  --background: #f7f6f2;
+  --card: #ffffff;
+  --surface-subtle: #faf9f6;
+  --surface-inset: #f1efe9;
+
+  /* —— 边框 —— */
+  --border: #e5e1d9;
+  --border-strong: #dedbd4;
+  --border-faint: #ebe9e3;
+
+  /* —— 文字 —— */
+  --foreground: #282622;
+  --text-body: #4c4943;
+  --text-secondary: #5f5b55;
+  --muted-foreground: #77736c;
+  --text-faint: #9d9a92;
+
+  /* —— 实色块（深色按钮/头像/选中分段） —— */
+  --primary: #282622;
+  --primary-hover: #3b3833;
+  --primary-foreground: #ffffff;
+
+  /* —— 品牌 —— */
+  --brand-accent: #e74b4b;
+  --brand-accent-strong: #bd4b42;
+  --brand-accent-tint: #f9e9e6;
+
+  /* —— 状态 —— */
+  --status-good: #6fae8b;
+  --status-good-text: #2f7a52;
+  --status-good-tint: #e8f4ec;
+  --status-critical: #e0877c;
+  --status-critical-text: #b0463f;
+  --status-critical-tint: #fbeae7;
+  --status-critical-border: #f3d9d5;
+  --status-warn: #c66b47;
+  --status-warn-text: #80513d;
+  --status-warn-tint: #fff9f4;
+  --status-warn-border: #ecd9cc;
+
+  /* —— 图表配色：柔和的靛紫 + 鼠尾草绿 + 暖灰，数值经 dataviz 校验（白色卡片面）。
+     series-1 是当前指标（对比度 5.1:1）；context 是上一周期对照线，饱和度刻意压低，
+     对比度 2.4:1 不足 3:1，由图例和悬停提示里的数值兜底；muted 用于未选中卡片的迷你走势。
+     涨跌状态色只用在徽标上，文字对比度均 ≥ 4.5:1 */
+  --viz-series-1: #6b5bd6;
+  --viz-series-1-strong: #4b3cb5;
+  --viz-series-1-tint: #f3f1fd;
+  --viz-context: #7fb39a;
+  --viz-muted: #c4c1b9;
+  --viz-grid: #f1efea;
+  --viz-baseline: #e4e1da;
+  --viz-axis-text: #77746d;
+  --viz-marker: #292723;
+
+  /* —— 阴影 —— */
+  --surface-card-shadow: 0 1px 2px rgba(41, 39, 35, .04), 0 4px 16px rgba(41, 39, 35, .035);
+  /* 可选卡片的悬停 / 选中：和分段按钮选中态同一套语言——用阴影抬起，不改边框和文字颜色 */
+  --surface-card-shadow-hover: 0 0 0 1px rgba(41, 39, 35, .04), 0 2px 4px rgba(41, 39, 35, .04), 0 8px 20px rgba(41, 39, 35, .05);
+  --surface-card-shadow-active: 0 0 0 1px rgba(41, 39, 35, .08), 0 1px 2px rgba(41, 39, 35, .06), 0 10px 28px -6px rgba(41, 39, 35, .14);
+
+  /* —— 字号（设置页可调，全站 rem 缩放的基准） —— */
+  --app-font-size: 100%;
+
+  /* —— shadcn 基础组件令牌：全部指向上面的语义令牌，主题切换自动生效 —— */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif;
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --primary-foreground: #ffffff;
+  --secondary: var(--surface-inset);
+  --secondary-foreground: var(--foreground);
+  --muted: var(--surface-inset);
+  --accent: var(--surface-subtle);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.577 0.245 27.325);
+  --input: var(--border-strong);
+  --ring: var(--text-faint);
+  --chart-1: var(--viz-series-1);
+  --chart-2: var(--viz-context);
+  --chart-3: var(--viz-muted);
+  --chart-4: var(--text-faint);
+  --chart-5: var(--viz-marker);
+  --radius: 0.625rem;
+  --sidebar: var(--card);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--surface-inset);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+}
+
+/* Notion：纯白纸面 + 近黑墨色，克制的灰阶，链接蓝做强调。 */
+:root[data-theme='notion'] {
+  --background: #ffffff;
+  --card: #ffffff;
+  --surface-subtle: #f7f7f5;
+  --surface-inset: #f1f1ef;
+
+  --border: #e9e9e7;
+  --border-strong: #dedcd9;
+  --border-faint: #f1f1ef;
+
+  --foreground: #37352f;
+  --text-body: #44433e;
+  --text-secondary: #5f5e5a;
+  --muted-foreground: #787774;
+  --text-faint: #9b9a97;
+
+  --primary: #2383e2;
+  --primary-hover: #1b6ec2;
+
+  --brand-accent: #2383e2;
+  --brand-accent-strong: #1b6ec2;
+  --brand-accent-tint: #e7f2fa;
+
+  --status-good: #6fae8b;
+  --status-good-text: #448361;
+  --status-good-tint: #edf3ec;
+  --status-critical: #e0877c;
+  --status-critical-text: #d44c47;
+  --status-critical-tint: #fbe4e4;
+  --status-critical-border: #f6cfc9;
+  --status-warn: #d9730d;
+  --status-warn-text: #a25c0a;
+  --status-warn-tint: #faece1;
+  --status-warn-border: #f1dfd0;
+
+  --viz-series-1: #2383e2;
+  --viz-series-1-strong: #1b6ec2;
+  --viz-series-1-tint: #e7f2fa;
+  --viz-context: #7fb39a;
+  --viz-muted: #c9c8c4;
+  --viz-grid: #f1f1ef;
+  --viz-baseline: #e3e3e0;
+  --viz-axis-text: #8f8e8a;
+  --viz-marker: #37352f;
+
+  --surface-card-shadow: 0 1px 2px rgba(15, 15, 15, .03), 0 2px 8px rgba(15, 15, 15, .03);
+  --surface-card-shadow-hover: 0 0 0 1px rgba(15, 15, 15, .04), 0 2px 4px rgba(15, 15, 15, .03), 0 6px 16px rgba(15, 15, 15, .05);
+  --surface-card-shadow-active: 0 0 0 1px rgba(15, 15, 15, .08), 0 1px 2px rgba(15, 15, 15, .05), 0 8px 24px -6px rgba(15, 15, 15, .12);
+}
+
+/* Codex：冷调纸白 + 近黑，OpenAI 绿做强调，整体比 redscope 更「工具感」。 */
+:root[data-theme='codex'] {
+  --background: #fcfcfa;
+  --card: #ffffff;
+  --surface-subtle: #f6f6f4;
+  --surface-inset: #f0f0ee;
+
+  --border: #e7e7e4;
+  --border-strong: #dbdad7;
+  --border-faint: #efefec;
+
+  --foreground: #1a1a18;
+  --text-body: #3d3d3a;
+  --text-secondary: #5c5c58;
+  --muted-foreground: #8a8a86;
+  --text-faint: #b0b0ac;
+
+  --primary: #111110;
+  --primary-hover: #2a2a28;
+
+  --brand-accent: #0f9d76;
+  --brand-accent-strong: #0b7d5e;
+  --brand-accent-tint: #e4f4ee;
+
+  --status-good: #5cb88f;
+  --status-good-text: #157a58;
+  --status-good-tint: #e4f4ee;
+  --status-critical: #e07a6d;
+  --status-critical-text: #bb4437;
+  --status-critical-tint: #fbe9e6;
+  --status-critical-border: #f3cfc9;
+  --status-warn: #cd8b3a;
+  --status-warn-text: #8a5c1e;
+  --status-warn-tint: #faf1e2;
+  --status-warn-border: #eeddc2;
+
+  --viz-series-1: #0f9d76;
+  --viz-series-1-strong: #0b7d5e;
+  --viz-series-1-tint: #e4f4ee;
+  --viz-context: #8fb7a5;
+  --viz-muted: #c8c8c4;
+  --viz-grid: #f0f0ee;
+  --viz-baseline: #e2e2df;
+  --viz-axis-text: #8f8f8b;
+  --viz-marker: #1a1a18;
+
+  --surface-card-shadow: 0 1px 2px rgba(10, 10, 10, .03), 0 2px 8px rgba(10, 10, 10, .03);
+  --surface-card-shadow-hover: 0 0 0 1px rgba(10, 10, 10, .04), 0 2px 4px rgba(10, 10, 10, .03), 0 6px 16px rgba(10, 10, 10, .05);
+  --surface-card-shadow-active: 0 0 0 1px rgba(10, 10, 10, .08), 0 1px 2px rgba(10, 10, 10, .05), 0 8px 24px -6px rgba(10, 10, 10, .12);
+}
+
+/* VSCode：Dark+ 暗色，编辑器灰阶 + 链接蓝，主按钮用 VSCode 的按钮蓝。 */
+:root[data-theme='vscode'] {
+  color-scheme: dark;
+
+  --background: #1e1e1e;
+  --card: #252526;
+  --surface-subtle: #2d2d30;
+  --surface-inset: #333333;
+
+  --border: #3c3c3c;
+  --border-strong: #4b4b4b;
+  --border-faint: #333333;
+
+  --foreground: #e7e7e7;
+  --text-body: #cccccc;
+  --text-secondary: #a6a6a6;
+  --muted-foreground: #8b8b8b;
+  --text-faint: #6a6a6a;
+
+  --primary: #0e639c;
+  --primary-hover: #1177bb;
+
+  --brand-accent: #3794ff;
+  --brand-accent-strong: #6cb1ff;
+  --brand-accent-tint: #132c44;
+
+  --status-good: #4ec9b0;
+  --status-good-text: #6fd3bd;
+  --status-good-tint: #12332e;
+  --status-critical: #f48771;
+  --status-critical-text: #f48771;
+  --status-critical-tint: #3a2320;
+  --status-critical-border: #5a2f2a;
+  --status-warn: #dcb67a;
+  --status-warn-text: #dcb67a;
+  --status-warn-tint: #352c1c;
+  --status-warn-border: #4a3d24;
+
+  --viz-series-1: #4daafc;
+  --viz-series-1-strong: #79c0ff;
+  --viz-series-1-tint: #16324f;
+  --viz-context: #4e9b7e;
+  --viz-muted: #474747;
+  --viz-grid: #2a2a2a;
+  --viz-baseline: #3c3c3c;
+  --viz-axis-text: #9d9d9d;
+  --viz-marker: #e7e7e7;
+
+  --surface-card-shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 4px 16px rgba(0, 0, 0, .3);
+  --surface-card-shadow-hover: 0 0 0 1px rgba(255, 255, 255, .06), 0 2px 4px rgba(0, 0, 0, .3), 0 8px 20px rgba(0, 0, 0, .35);
+  --surface-card-shadow-active: 0 0 0 1px rgba(255, 255, 255, .1), 0 1px 2px rgba(0, 0, 0, .4), 0 10px 28px -6px rgba(0, 0, 0, .5);
+}
+
+/* Anthropic：Claude 的米杏纸面 + 赤陶橙，暖而克制。 */
+:root[data-theme='anthropic'] {
+  --background: #faf9f5;
+  --card: #ffffff;
+  --surface-subtle: #f5f3ec;
+  --surface-inset: #eeece2;
+
+  --border: #e6e3d7;
+  --border-strong: #dbd7c8;
+  --border-faint: #efede4;
+
+  --foreground: #1f1e1d;
+  --text-body: #3d3b37;
+  --text-secondary: #5e5c50;
+  --muted-foreground: #7d7a6d;
+  --text-faint: #a6a290;
+
+  --primary: #191919;
+  --primary-hover: #2f2e2c;
+
+  --brand-accent: #d97757;
+  --brand-accent-strong: #bd5d3a;
+  --brand-accent-tint: #f5e8e0;
+
+  --status-good: #7ba88c;
+  --status-good-text: #3d7a55;
+  --status-good-tint: #e8f2e9;
+  --status-critical: #e0877c;
+  --status-critical-text: #b0463f;
+  --status-critical-tint: #fae9e4;
+  --status-critical-border: #eed3c8;
+  --status-warn: #c68a4b;
+  --status-warn-text: #8a5c28;
+  --status-warn-tint: #f9f0e0;
+  --status-warn-border: #eeddc0;
+
+  --viz-series-1: #d97757;
+  --viz-series-1-strong: #bd5d3a;
+  --viz-series-1-tint: #f5e8e0;
+  --viz-context: #9db4a0;
+  --viz-muted: #ccc8ba;
+  --viz-grid: #f0eee5;
+  --viz-baseline: #e3e0d4;
+  --viz-axis-text: #8a877b;
+  --viz-marker: #1f1e1d;
+
+  --surface-card-shadow: 0 1px 2px rgba(28, 25, 20, .04), 0 4px 16px rgba(28, 25, 20, .035);
+  --surface-card-shadow-hover: 0 0 0 1px rgba(28, 25, 20, .04), 0 2px 4px rgba(28, 25, 20, .04), 0 8px 20px rgba(28, 25, 20, .05);
+  --surface-card-shadow-active: 0 0 0 1px rgba(28, 25, 20, .08), 0 1px 2px rgba(28, 25, 20, .06), 0 10px 28px -6px rgba(28, 25, 20, .14);
+}
+
+/* Comet（Perplexity）：纸白 + 墨青（ink）+ 青碧强调，冷静的信息感。 */
+:root[data-theme='comet'] {
+  --background: #fcfcf9;
+  --card: #ffffff;
+  --surface-subtle: #f4f4ee;
+  --surface-inset: #f0f0e8;
+
+  --border: #e4e4dc;
+  --border-strong: #d8d8ce;
+  --border-faint: #edede5;
+
+  --foreground: #13343b;
+  --text-body: #2f4b52;
+  --text-secondary: #4d6a70;
+  --muted-foreground: #647d82;
+  --text-faint: #97a5a8;
+
+  --primary: #13343b;
+  --primary-hover: #1e4a52;
+
+  --brand-accent: #20808d;
+  --brand-accent-strong: #186873;
+  --brand-accent-tint: #e2f0f1;
+
+  --status-good: #5aa88a;
+  --status-good-text: #256e54;
+  --status-good-tint: #e5f2ec;
+  --status-critical: #d97062;
+  --status-critical-text: #b0453a;
+  --status-critical-tint: #fae9e6;
+  --status-critical-border: #f2d3cd;
+  --status-warn: #c28a3f;
+  --status-warn-text: #8a6a2a;
+  --status-warn-tint: #f8f1e1;
+  --status-warn-border: #ecdfc4;
+
+  --viz-series-1: #20808d;
+  --viz-series-1-strong: #186873;
+  --viz-series-1-tint: #e2f0f1;
+  --viz-context: #8fb5a5;
+  --viz-muted: #c9c9c0;
+  --viz-grid: #f0f0e8;
+  --viz-baseline: #e2e2d9;
+  --viz-axis-text: #7d8a8c;
+  --viz-marker: #13343b;
+
+  --surface-card-shadow: 0 1px 2px rgba(10, 26, 30, .04), 0 4px 16px rgba(10, 26, 30, .035);
+  --surface-card-shadow-hover: 0 0 0 1px rgba(10, 26, 30, .04), 0 2px 4px rgba(10, 26, 30, .04), 0 8px 20px rgba(10, 26, 30, .05);
+  --surface-card-shadow-active: 0 0 0 1px rgba(10, 26, 30, .08), 0 1px 2px rgba(10, 26, 30, .06), 0 10px 28px -6px rgba(10, 26, 30, .14);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    font-size: var(--app-font-size);
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}

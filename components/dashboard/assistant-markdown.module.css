@@ -1,0 +1,124 @@
+.content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--text-body);
+  font-size: 1rem;
+  line-height: 1.75;
+  letter-spacing: 0.005em;
+  font-kerning: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+.content :where(p, ul, ol, blockquote, pre, table) {
+  margin-block: 0 0.85em;
+}
+
+.content > :last-child {
+  margin-bottom: 0;
+}
+
+.content :where(h1, h2, h3, h4, h5, h6) {
+  margin-block: 1.25em 0.45em;
+  color: var(--foreground);
+  font-size: 1.125rem;
+  font-weight: 650;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+}
+
+.content > :first-child {
+  margin-top: 0;
+}
+
+.content strong {
+  color: var(--foreground);
+  font-weight: 650;
+}
+
+.content :where(ul, ol) {
+  padding-left: 1.5em;
+}
+
+.content ul { list-style-type: disc; }
+.content ol { list-style-type: decimal; }
+.content li { padding-left: 0.15em; }
+.content li + li { margin-top: 0.25em; }
+.content li > :last-child { margin-bottom: 0; }
+.content input[type='checkbox'] { margin-right: 0.45em; accent-color: var(--brand-accent); }
+
+.content a {
+  color: var(--brand-accent-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.content a:focus-visible {
+  outline: 2px solid var(--brand-accent);
+  outline-offset: 2px;
+}
+
+.content blockquote {
+  border-left: 2px solid var(--border-strong);
+  padding-left: 1em;
+  color: var(--muted-foreground);
+}
+
+.content :where(code, pre) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.92em;
+  letter-spacing: normal;
+}
+
+.content code {
+  border-radius: 4px;
+  background: var(--surface-inset);
+  padding: 0.12em 0.35em;
+}
+
+.content pre {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  padding: 0.85em 1em;
+}
+
+.content pre code { background: none; padding: 0; }
+
+.content table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.content :where(th, td) {
+  border: 1px solid var(--border-strong);
+  padding: 0.45em 0.7em;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.content th { background: var(--surface-subtle); font-weight: 650; }
+.content hr { margin-block: 1.15em; border: 0; border-top: 1px solid var(--border-strong); }
+
+.streaming > :last-child::after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 0.9em;
+  margin-left: 3px;
+  border-radius: 1px;
+  background: var(--text-faint);
+  vertical-align: -0.08em;
+  animation: stream-caret 0.9s steps(1) infinite;
+}
+
+@keyframes stream-caret {
+  50% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .streaming > :last-child::after { animation: none; }
+}

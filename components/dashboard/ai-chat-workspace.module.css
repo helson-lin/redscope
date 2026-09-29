@@ -1,0 +1,29 @@
+.scrollArea {
+  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: thin;
+}
+
+@supports selector(::-webkit-scrollbar) {
+  .scrollArea {
+    scrollbar-color: auto;
+    scrollbar-width: auto;
+  }
+
+  .scrollArea::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .scrollArea::-webkit-scrollbar-track {
+    margin-block: 48px;
+    background: transparent;
+  }
+
+  .scrollArea::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background: var(--border-strong);
+  }
+
+  .scrollArea::-webkit-scrollbar-thumb:hover {
+    background: var(--text-faint);
+  }
+}

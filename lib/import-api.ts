@@ -1,0 +1,246 @@
+import { appSettingsSchema, type AppSettingsUpdate, contentItemGrowthListSchema, contentItemSchema, contentItemSnapshotListSchema, importSummaryListSchema, noteDetailSummarySchema, type ContentItem, type ContentItemUpdate, xhsConnectionSchema, xhsImportResultSchema, xhsLoginAttemptSchema, type XhsImportResult } from '@redscope/contracts'
+
+type ImportResponse = {
+  data: XhsImportResult
+}
+
+async function parseResponse(response: Response) {
+  if (response.ok) return response
+  const body = await response.json().catch(() => null) as { error?: string } | null
+  throw new Error(body?.error ?? `请求失败（${response.status}）`)
+}
+
+export async function saveImport(data: XhsImportResult, file: File) {
+  const body = new FormData()
+  body.append('file', file)
+  body.append('payload', JSON.stringify(data))
+  const response = await parseResponse(await fetch('/api/imports', {
+    method: 'POST',
+    body,
+  }))
+  const responseBody = await response.json() as ImportResponse
+  return xhsImportResultSchema.parse(responseBody.data)
+}
+
+export async function fetchLatestImport(source?: XhsImportResult['source']) {
+  const query = source ? `?source=${encodeURIComponent(source)}` : ''
+  const response = await fetch(`/api/imports/latest${query}`)
+  if (response.status === 404) return null
+  await parseResponse(response)
+  const body = await response.json() as ImportResponse
+  return xhsImportResultSchema.parse(body.data)
+}
+
+export async function fetchImports() {
+  const response = await fetch('/api/imports')
+  await parseResponse(response)
+  const body = await response.json() as { data: unknown }
+  return importSummaryListSchema.parse(body.data)
+}
+
+export async function fetchContentItemTimeline(itemId: string) {
+  const response = await fetch(`/api/content-items/${encodeURIComponent(itemId)}/timeline`)
+  if (response.status === 404) return []
+  await parseResponse(response)
+  const body = await response.json() as { data: unknown }
+  return contentItemSnapshotListSchema.parse(body.data)
+}
+
+export async function fetchContentGrowth(importId: string) {
+  const response = await parseResponse(await fetch(`/api/imports/${encodeURIComponent(importId)}/content-growth`))
+  const body = await response.json() as { data: unknown }
+  return contentItemGrowthListSchema.parse(body.data)
+}
+
+export async function fetchContentItemNoteDetail(itemId: string) {
+  const response = await fetch(`/api/content-items/${encodeURIComponent(itemId)}/note-detail`)
+  if (response.status === 404) return null
+  await parseResponse(response)
+  const body = await response.json() as { data: unknown }
+  return noteDetailSummarySchema.parse(body.data)
+}
+
+export function contentCoverUrl(importId: string, item: ContentItem) {
+  const base = `/api/imports/${encodeURIComponent(importId)}/content-items/${encodeURIComponent(item.id)}/cover`
+  return item.cover ? `${base}?v=${item.cover.sha256}` : base
+}
+
+export async function updateContentItem(importId: string, itemId: string, update: ContentItemUpdate, cover?: File) {
+  const body = new FormData()
+  body.append('payload', JSON.stringify(update))
+  if (cover) body.append('cover', cover)
+  const response = await parseResponse(await fetch(`/api/imports/${encodeURIComponent(importId)}/content-items/${encodeURIComponent(itemId)}`, {
+    method: 'PATCH',
+    body,
+  }))
+  const responseBody = await response.json() as { data: ContentItem }
+  return contentItemSchema.parse(responseBody.data)
+}
+
+export async function fetchContentItem(importId: string, itemId: string) {
+  const response = await fetch(`/api/imports/${encodeURIComponent(importId)}/content-items/${encodeURIComponent(itemId)}`)
+  await parseResponse(response)
+  const body = await response.json() as { data: ContentItem }
+  return contentItemSchema.parse(body.data)
+}
+
+export async function analyzeContentItem(importId: string, itemId: string) {
+  const response = await parseResponse(await fetch(`/api/imports/${encodeURIComponent(importId)}/content-items/${encodeURIComponent(itemId)}/analyze`, {
+    method: 'POST',
+  }))
+  const body = await response.json() as { data: ContentItem }
+  return contentItemSchema.parse(body.data)
+}
+
+export async function fetchXhsConnection() {
+  const response = await parseResponse(await fetch('/api/xhs/connection'))
+  const body = await response.json() as { data: unknown }
+  return xhsConnectionSchema.parse(body.data)
+}
+
+export async function disconnectXhs() {
+  const response = await parseResponse(await fetch('/api/xhs/connection', { method: 'DELETE' }))
+  const body = await response.json() as { data: unknown }
+  return xhsConnectionSchema.parse(body.data)
+}
+
+export async function startXhsLogin() {
+  const response = await parseResponse(await fetch('/api/xhs/login', { method: 'POST' }))
+  const body = await response.json() as { data: unknown }
+  return xhsLoginAttemptSchema.parse(body.data)
+}
+
+export async function pollXhsLogin(attemptId: string) {
+  const response = await parseResponse(await fetch(`/api/xhs/login/${encodeURIComponent(attemptId)}`))
+  const body = await response.json() as { data: unknown }
+  return xhsLoginAttemptSchema.parse(body.data)
+}
+
+export async function triggerXhsSync() {
+  const response = await parseResponse(await fetch('/api/xhs/sync', { method: 'POST' }))
+  const body = await response.json() as { data: unknown }
+  return xhsConnectionSchema.parse(body.data)
+}
+
+export async function triggerXhsNoteSync(itemId: string) {
+  const response = await parseResponse(await fetch(`/api/xhs/notes/${encodeURIComponent(itemId)}/sync`, { method: 'POST' }))
+  const body = await response.json() as { data: unknown }
+  return xhsConnectionSchema.parse(body.data)
+}
+
+export type AccountChatMessage = {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+type AccountChatInput = {
+  messages: AccountChatMessage[]
+  accountMetrics?: Record<string, number>
+  contentItems: ContentItem[]
+  selectedItemIds: string[]
+}
+
+function accountChatBody(input: AccountChatInput) {
+  return JSON.stringify({
+      ...input,
+      contentItems: input.contentItems.slice(0, 100).map((item) => ({
+        id: item.id,
+        title: item.title,
+        publishedAt: item.publishedAt,
+        contentType: item.contentType,
+        impressions: item.impressions,
+        views: item.views,
+        coverClickRate: item.coverClickRate,
+        likes: item.likes,
+        comments: item.comments,
+        favorites: item.favorites,
+        shares: item.shares,
+        followersGained: item.followersGained,
+        averageWatchSeconds: item.averageWatchSeconds,
+        tags: item.tags,
+      })),
+    })
+}
+
+export async function askAccountAssistant(input: AccountChatInput) {
+  const response = await parseResponse(await fetch('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: accountChatBody(input),
+  }))
+  const body = await response.json() as { data: { content: string } }
+  return body.data.content
+}
+
+export async function streamAccountAssistant(input: AccountChatInput, onDelta: (delta: string) => void, signal?: AbortSignal) {
+  const response = await parseResponse(await fetch('/api/chat/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: accountChatBody(input),
+    signal,
+  }))
+  if (!response.body) throw new Error('AI 服务没有返回流式内容')
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let content = ''
+  let completed = false
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let eventEnd: number
+      while ((eventEnd = buffer.indexOf('\n\n')) !== -1) {
+        const raw = buffer.slice(0, eventEnd).replace(/\r/g, '')
+        buffer = buffer.slice(eventEnd + 2)
+        const name = raw.match(/^event: (.+)$/m)?.[1]
+        const data = raw.match(/^data: (.+)$/m)?.[1]
+        if (!name || !data) continue
+        let payload: { content?: string; message?: string }
+        try {
+          payload = JSON.parse(data)
+        } catch {
+          throw new Error('AI 流式响应格式不正确')
+        }
+        if (name === 'error') throw new Error(payload.message || 'AI 回复中断，请重试')
+        if (name === 'done') completed = true
+        if (name === 'delta' && payload.content) {
+          content += payload.content
+          onDelta(payload.content)
+        }
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined)
+    reader.releaseLock()
+  }
+  if (!completed) throw new Error('AI 回复意外中断，请重试')
+  if (!content.trim()) throw new Error('AI 返回内容为空')
+  return content.trim()
+}
+
+export async function fetchSettings() {
+  const response = await parseResponse(await fetch('/api/settings'))
+  const body = await response.json() as { data: unknown }
+  return appSettingsSchema.parse(body.data)
+}
+
+export async function updateSettings(update: AppSettingsUpdate) {
+  const response = await parseResponse(await fetch('/api/settings', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(update),
+  }))
+  const body = await response.json() as { data: unknown }
+  return appSettingsSchema.parse(body.data)
+}
+
+export async function testWebhook(webhookUrl: string) {
+  await parseResponse(await fetch('/api/settings/webhook/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ webhookUrl }),
+  }))
+}

@@ -1,0 +1,119 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: redscope
+      POSTGRES_USER: redscope
+      POSTGRES_PASSWORD: redscope
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U redscope -d redscope"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    volumes:
+      - redscope_postgres:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+
+  minio:
+    image: quay.io/minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: redscope
+      MINIO_ROOT_PASSWORD: redscope-local-secret
+    volumes:
+      - redscope_minio:/data
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+
+  minio-init:
+    image: quay.io/minio/mc:latest
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      until /usr/bin/mc alias set local http://minio:9000 redscope redscope-local-secret; do sleep 1; done;
+      /usr/bin/mc mb --ignore-existing local/redscope-imports;
+      /usr/bin/mc anonymous set none local/redscope-imports;
+      "
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      PORT: 8787
+      DATABASE_URL: postgres://redscope:redscope@postgres:5432/redscope
+      S3_ENDPOINT: http://minio:9000
+      S3_REGION: us-east-1
+      S3_ACCESS_KEY_ID: redscope
+      S3_SECRET_ACCESS_KEY: redscope-local-secret
+      S3_BUCKET: redscope-imports
+      S3_FORCE_PATH_STYLE: "true"
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      WEB_SANDBOX_URL: http://web-sandbox:8788
+      XHS_WORKER_URL: http://xhs-worker:8789
+      XHS_SESSION_KEY: ${XHS_SESSION_KEY:-}
+      APP_ACCESS_USERNAME: ${APP_ACCESS_USERNAME:-admin}
+      APP_ACCESS_PASSWORD: ${APP_ACCESS_PASSWORD:-redscope}
+      APP_ACCESS_NAME: ${APP_ACCESS_NAME:-管理员}
+      APP_SESSION_SECRET: ${APP_SESSION_SECRET:-}
+      APP_COOKIE_SECURE: ${APP_COOKIE_SECURE:-false}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+      web-sandbox:
+        condition: service_started
+      xhs-worker:
+        condition: service_started
+    ports:
+      - "8787:8787"
+
+  web-sandbox:
+    build:
+      context: .
+      dockerfile: apps/web-sandbox/Dockerfile
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 128m
+    networks:
+      - default
+
+  # 无头 Chromium，只在内网被 API 调用；不对外开端口，不接收数据库或对象存储凭据
+  xhs-worker:
+    build:
+      context: .
+      dockerfile: apps/xhs-worker/Dockerfile
+    environment:
+      PORT: 8789
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 512m
+    mem_limit: 1g
+    pids_limit: 256
+    init: true
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        API_INTERNAL_URL: http://api:8787
+    environment:
+      API_INTERNAL_URL: http://api:8787
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+
+volumes:
+  redscope_postgres:
+  redscope_minio:

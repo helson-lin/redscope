@@ -1,0 +1,23 @@
+# Deployment overrides for hosts that cannot pull the MinIO Quay image.
+services:
+  minio:
+    image: docker.m.daocloud.io/rustfs/rustfs:latest
+    command: server /data --console-enable --console-address ":9001"
+    environment:
+      RUSTFS_ACCESS_KEY: redscope
+      RUSTFS_SECRET_KEY: redscope-local-secret
+
+  minio-init:
+    image: docker.m.daocloud.io/minio/mc:latest
+
+  # The target host cannot reach the Playwright base image. Keep the worker
+  # endpoint available so the API stack starts; XHS auto-sync stays disabled
+  # until a Chromium-capable worker image is supplied.
+  xhs-worker:
+    image: docker.m.daocloud.io/library/node:24-alpine
+    build: null
+    command:
+      - node
+      - -e
+      - >-
+        require('http').createServer((req,res)=>{res.statusCode=503;res.end('xhs-worker unavailable')}).listen(8789)

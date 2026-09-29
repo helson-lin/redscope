@@ -1,0 +1,9 @@
+ALTER TABLE imports ADD COLUMN IF NOT EXISTS object_bucket TEXT;
+ALTER TABLE imports ADD COLUMN IF NOT EXISTS object_key TEXT;
+ALTER TABLE imports ADD COLUMN IF NOT EXISTS object_etag TEXT;
+ALTER TABLE imports ADD COLUMN IF NOT EXISTS file_sha256 TEXT;
+ALTER TABLE imports ADD COLUMN IF NOT EXISTS content_type TEXT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS imports_object_key_idx
+  ON imports(object_key)
+  WHERE object_key IS NOT NULL;
