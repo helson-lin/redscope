@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, CheckCircle2, Download, LayoutTemplate, Lightbulb, Link2, Loader2, Plus, Sparkles, Trash2 } from 'lucide-react'
 import { studioCardsSchema, studioCardThemeSchema, studioDraftSchema, studioSourceKindLabels, studioSourceKindSchema, type StudioCard, type StudioCards, type StudioDraft, type StudioSourceKind, type Topic } from '@redscope/contracts'
-import { fetchTopics, updateTopic } from '../../lib/import-api'
+import { fetchTopics, recordStudioDraft, updateTopic } from '../../lib/import-api'
+import { studioDraftRecordInput } from '../../lib/published'
 import { topicStudioDirection } from '../../lib/topics'
 import { cardThemes, renderStudioCards, studioCardsProblems } from '../../lib/studio-cards'
 import { buildPublicationBundle, publicationText, studioPublicationProblems } from '../../lib/studio-export'
@@ -149,22 +150,30 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
       const body = await response.json()
       if (!response.ok) throw new Error(body.error || '生成失败')
       const parsed = studioDraftSchema.parse(body.data)
-      setDraft(parsed); setAddWatermark(!parsed.source.ownWork); setSelectedImages(parsed.source.images); setAuthor(referenceAuthor(parsed.source)); setTagsText(parsed.copy.tags.map((tag) => `#${tag}`).join(' ')); setNotice(parsed.source.images.length ? '草稿已生成，可以修改文案、选择原图和作者水印后导出' : '草稿已生成，可以修改文案后导出')
+      setDraft({ ...parsed, topicId: topic?.id ?? null }); setAddWatermark(!parsed.source.ownWork); setSelectedImages(parsed.source.images); setAuthor(referenceAuthor(parsed.source)); setTagsText(parsed.copy.tags.map((tag) => `#${tag}`).join(' ')); setNotice(parsed.source.images.length ? '草稿已生成，可以修改文案、选择原图和作者水印后导出' : '草稿已生成，可以修改文案后导出')
     } catch (cause) { if (request.current === controller) setError(cause instanceof Error && cause.name === 'AbortError' ? '生成已取消或超时，可重试' : cause instanceof Error ? cause.message : '生成失败') }
     finally { clearTimeout(timer); if (request.current === controller) { setBusy(false); request.current = null } }
+  }
+
+  // 导出或复制文案即视为准备发布：记录到发布追踪，发布后按标题关联笔记。记录失败不影响导出。
+  async function recordForTracking(current: StudioDraft) {
+    const withId = current.id ? current : { ...current, id: crypto.randomUUID() }
+    if (!current.id) setDraft((value) => value ? { ...value, id: withId.id } : value)
+    try { await recordStudioDraft(studioDraftRecordInput(withId, topic?.id ?? null)); return '，已加入发布追踪' }
+    catch { return '。发布追踪记录失败，可稍后重新导出或复制' }
   }
 
   async function exportBundle() {
     if (!draft) return
     setError(''); setNotice(''); setExporting(true)
-    try { download(await buildPublicationBundle(exportDraft ?? draft, { images: selectedImages, watermark: addWatermark, author, includeCards }), `redscope-${draft.source.id}.zip`); setNotice(cards && includeCards ? '发布包已导出，按编号依次上传封面、卡片和参考图并复制文案' : '发布包已导出，解压后按需上传参考图并复制文案') }
+    try { download(await buildPublicationBundle(exportDraft ?? draft, { images: selectedImages, watermark: addWatermark, author, includeCards }), `redscope-${draft.source.id}.zip`); const tracking = await recordForTracking(draft); setNotice(`${cards && includeCards ? '发布包已导出，按编号依次上传封面、卡片和参考图并复制文案' : '发布包已导出，解压后按需上传参考图并复制文案'}${tracking}`) }
     catch (cause) { setError(cause instanceof Error ? cause.message : '导出失败') }
     finally { setExporting(false) }
   }
 
   async function copyText() {
     if (!draft) return
-    try { if (!navigator.clipboard) throw new Error('浏览器暂不支持复制，请导出文案或手动复制'); await navigator.clipboard.writeText(publicationText({ ...draft, cards: null })); setNotice('文案已复制'); setError('') }
+    try { if (!navigator.clipboard) throw new Error('浏览器暂不支持复制，请导出文案或手动复制'); await navigator.clipboard.writeText(publicationText({ ...draft, cards: null })); setNotice(`文案已复制${await recordForTracking(draft)}`); setError('') }
     catch (cause) { setError(cause instanceof Error ? cause.message : '无法访问剪贴板，请从编辑区手动复制') }
   }
 
@@ -277,7 +286,7 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
           <button type="button" onClick={copyText} disabled={busy || exporting || publicationProblems.length > 0} className={`${buttonClass} border border-[var(--border)] hover:bg-[var(--surface-subtle)]`}>复制文案</button>
           <a href="https://creator.xiaohongshu.com/publish/publish" target="_blank" rel="noreferrer" className={`${buttonClass} border border-[var(--border)] hover:bg-[var(--surface-subtle)]`}>前往小红书发布 <ArrowUpRight className="size-4" /></a>
           <button type="button" onClick={reset} disabled={busy || exporting} className={`${buttonClass} text-[var(--muted-foreground)] hover:bg-[var(--surface-subtle)]`}>清除草稿</button>
-        </div><p className="mt-4 text-xs leading-5 text-[var(--muted-foreground)]">发布包包含文案、所选参考图、可编辑草稿和来源说明。按需上传参考图并粘贴文案后，在平台确认发布；当前未接入自动发布。</p></footer>
+        </div><p className="mt-4 text-xs leading-5 text-[var(--muted-foreground)]">发布包包含文案、所选参考图、可编辑草稿和来源说明。按需上传参考图并粘贴文案后，在平台确认发布；当前未接入自动发布。导出或复制文案时会记录到「发布追踪」，导入笔记列表后按标题自动关联发布后的数据。</p></footer>
       </div>}
     </div>
   </div>

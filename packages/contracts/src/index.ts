@@ -467,3 +467,4 @@ export type AccountProfileUpdate = z.infer<typeof accountProfileUpdateSchema>
 
 export * from './content-studio.ts'
 export * from './topics.ts'
+export * from './published.ts'

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { StudioWorkspace } from './studio-workspace.tsx'
 import StudioPage from '../../app/(dashboard)/studio/page.tsx'
 
-const draft = { source: { kind: 'x', title: '', ownWork: false, id: '123', url: 'https://x.com/example/status/123', author: 'example', text: '<script>bad</script>', images: ['https://pbs.twimg.com/media/example.jpg'], mode: 'public', warnings: ['仅分析单条'] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', cards: null, cardTheme: 'paper', copy: { summary: '摘要', imageAnalysis: [], title: '草稿标题', body: '草稿正文', tags: ['分享'], cards: [{ heading: '封面', body: '内容' }, { heading: '要点一', body: '内容一' }, { heading: '要点二', body: '内容二' }] } }
+const draft = { source: { kind: 'x', title: '', ownWork: false, id: '123', url: 'https://x.com/example/status/123', author: 'example', text: '<script>bad</script>', images: ['https://pbs.twimg.com/media/example.jpg'], mode: 'public', warnings: ['仅分析单条'] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', cards: null, cardTheme: 'paper', topicId: null, copy: { summary: '摘要', imageAnalysis: [], title: '草稿标题', body: '草稿正文', tags: ['分享'], cards: [{ heading: '封面', body: '内容' }, { heading: '要点一', body: '内容一' }, { heading: '要点二', body: '内容二' }] } }
 
 test('route renders safe empty workspace with required link and disabled generation', async () => {
   const html = renderToStaticMarkup(await StudioPage({ searchParams: Promise.resolve({}) }))
@@ -75,4 +75,8 @@ test('drafts with cards show editable text, templates, export toggle and blockin
   const invalid = renderToStaticMarkup(createElement(StudioWorkspace, { initialDraft: { ...draft, cards: { ...cards, cover: { title: '题'.repeat(25), subtitle: '' } } } }))
   assert.match(invalid, /封面标题超过 24 字符/)
   assert.match(invalid, /disabled=""[^>]*>.*?导出发布包 ZIP/s)
+})
+
+test('export footer explains that exported drafts are tracked after publishing', () => {
+  assert.match(renderToStaticMarkup(createElement(StudioWorkspace, { initialDraft: draft })), /导出或复制文案时会记录到「发布追踪」/)
 })

@@ -10,7 +10,7 @@ import { fetchReferenceImage, referenceAuthor, studioImageProxyUrl, watermarkRef
 
 const photo = 'https://pbs.twimg.com/media/example.jpg'
 const jpeg = new Uint8Array([255, 216, 255, 224, 1, 2, 3])
-const draft: StudioDraft = { source: { kind: 'x', title: '', ownWork: false, id: '123', url: 'https://x.com/a/status/123', author: 'a', text: 'original', images: [], mode: 'public', warnings: [] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', cards: null, cardTheme: 'paper', copy: { summary: '摘要', imageAnalysis: [], title: '我的标题', body: '修改后的正文', tags: ['开发'] } }
+const draft: StudioDraft = { source: { kind: 'x', title: '', ownWork: false, id: '123', url: 'https://x.com/a/status/123', author: 'a', text: 'original', images: [], mode: 'public', warnings: [] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', cards: null, cardTheme: 'paper', topicId: null, copy: { summary: '摘要', imageAnalysis: [], title: '我的标题', body: '修改后的正文', tags: ['开发'] } }
 
 async function withFetch(run: () => Promise<void>, fetcher: typeof fetch) {
   const original = globalThis.fetch; globalThis.fetch = fetcher

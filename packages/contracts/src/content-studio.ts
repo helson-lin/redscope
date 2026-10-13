@@ -114,6 +114,10 @@ export const studioDraftSchema = z.object({
   // 旧草稿没有这两个字段，默认无卡片、使用 paper 模板
   cards: studioCardsSchema.nullable().default(null),
   cardTheme: studioCardThemeSchema.default('paper'),
+  // 导出或复制文案时分配，用于在服务端记录草稿并关联发布后的笔记；旧草稿没有，首次导出时补上
+  id: z.string().uuid().optional(),
+  // 从选题库进入内容工坊时记录，关联到笔记后选题自动标记为已发布
+  topicId: z.string().uuid().nullable().default(null),
 })
 
 export type StudioRequest = z.infer<typeof studioRequestSchema>

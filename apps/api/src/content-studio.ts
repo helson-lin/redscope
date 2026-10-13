@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { studioCardsRequestSchema, studioImageUrlSchema, studioRequestSchema, studioSourceKindLabels, tweetSourceSchema, type StudioDraft, type StudioRequest, type StudioSource, type StudioSourceKind, type TweetSource } from '@redscope/contracts'
@@ -235,7 +236,7 @@ ${imageOnly ? '这是一条纯图片推文，没有有效文字正文。图片�
       if (!(error instanceof StudioFormatError) || attempt >= maxGenerationAttempts) throw error
     }
   }
-  return { source, copy, imageMode: vision ? 'vision' : 'text-only', generatedAt: new Date().toISOString(), cards: null, cardTheme: 'paper' }
+  return { source, copy, imageMode: vision ? 'vision' : 'text-only', generatedAt: new Date().toISOString(), cards: null, cardTheme: 'paper', id: randomUUID(), topicId: null }
 }
 
 /**
