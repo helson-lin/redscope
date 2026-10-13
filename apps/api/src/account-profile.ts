@@ -57,3 +57,14 @@ export function constrainTagsToPillars(tags: string[], pillars: string[]): strin
   const allowed = new Set(pillars)
   return unique.filter((tag) => allowed.has(tag))
 }
+
+/**
+ * 把单个支柱值约束到账号内容支柱。
+ * @param value 模型或用户给出的支柱，可缺省。
+ * @param pillars 账号画像的内容支柱。
+ * @returns 属于内容支柱时返回去掉首尾空白的值，否则返回 undefined。
+ */
+export function constrainPillar(value: string | null | undefined, pillars: string[]): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed && pillars.includes(trimmed) ? trimmed : undefined
+}

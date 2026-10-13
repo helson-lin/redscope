@@ -15,7 +15,7 @@ registerHooks({ resolve(specifier, context, next) {
   }
   return next(specifier, context)
 } })
-const { getAccountProfile, getLatestImport, saveImport, migrate, updateAccountProfile } = await import('./db.ts')
+const { createTopic, deleteTopic, getAccountProfile, getLatestImport, listTopics, saveImport, migrate, topicTitleKey, updateAccountProfile, updateTopic } = await import('./db.ts')
 const record = { id: 'report', file_name: 'account.xlsx', file_size: 1, imported_at: '2026-10-13T00:00:00Z', source: 'xiaohongshu-30-day', total_rows: 1, date_start: '2026-10-12', date_end: '2026-10-12', warnings: [] }
 const data = { id: 'report', fileName: 'account.xlsx', fileSize: 1, importedAt: '2026-10-13T00:00:00Z', source: 'xiaohongshu-30-day', sheets: [], metrics: { totalPosts: 13, videoPosts: 3, imagePosts: 0 }, trends: {}, contentItems: [], totalRows: 0, dateRange: null, warnings: [] }
 
@@ -64,7 +64,8 @@ test('migrations add publishing columns and propagate database failure', async (
   responder = () => ({ rows: [], rowCount: 0 })
   await migrate()
   assert.ok(calls.some(({ sql }) => /ADD COLUMN IF NOT EXISTS total_posts/.test(sql)))
-  assert.match(calls.at(-1).sql, /CREATE TABLE IF NOT EXISTS account_profile/)
+  assert.ok(calls.some(({ sql }) => /CREATE TABLE IF NOT EXISTS account_profile/.test(sql)))
+  assert.match(calls.at(-1).sql, /CREATE TABLE IF NOT EXISTS topics/)
   responder = () => { throw new Error('migration failed') }
   await assert.rejects(migrate(), /migration failed/)
 })
@@ -101,4 +102,56 @@ test('updateAccountProfile merges a partial update into the stored profile and u
   assert.deepEqual(upsert.params, ['新定位', '学生', null, '', '["测评","教程"]', '', '', ''])
   assert.match(upsert.sql, /ON CONFLICT \(id\) DO UPDATE/)
   assert.deepEqual([result.positioning, result.audience, result.contentPillars], ['新定位', '学生', ['测评', '教程']])
+})
+
+const topicRow = { id: '00000000-0000-4000-8000-000000000001', title: 'AI 选题', title_key: 'ai选题', angle: '', rationale: '', pillar: null, note: '', status: 'idea', source: 'manual', source_item_id: null, source_item_title: null, created_at: '2026-10-13T00:00:00Z', updated_at: '2026-10-13T00:00:00Z' }
+const topicInput = { title: 'AI 选题', angle: '', rationale: '', pillar: null, source: 'manual', sourceItemId: null, sourceItemTitle: null }
+
+test('topicTitleKey ignores whitespace and case', () => {
+  assert.equal(topicTitleKey(' AI  选 题 '), 'ai选题')
+})
+
+test('listTopics optionally filters by status and maps rows', async () => {
+  calls.length = 0
+  responder = () => ({ rows: [topicRow], rowCount: 1 })
+  assert.equal((await listTopics('idea'))[0].createdAt, '2026-10-13T00:00:00.000Z')
+  assert.deepEqual(calls[0].params, ['idea'])
+  await listTopics()
+  assert.equal(calls[1].params, undefined)
+})
+
+test('createTopic inserts with a title key and falls back to the existing active topic', async () => {
+  calls.length = 0
+  responder = (sql) => sql.startsWith('INSERT INTO topics') ? { rows: [topicRow], rowCount: 1 } : { rows: [], rowCount: 0 }
+  const created = await createTopic(topicInput)
+  assert.equal(created.created, true)
+  assert.equal(calls[0].params[2], 'ai选题')
+  assert.match(calls[0].sql, /ON CONFLICT \(title_key\) WHERE status <> 'dropped' DO NOTHING/)
+
+  responder = (sql) => sql.startsWith('INSERT INTO topics') ? { rows: [], rowCount: 0 } : { rows: [topicRow], rowCount: 1 }
+  const existing = await createTopic(topicInput)
+  assert.deepEqual([existing.created, existing.topic.id], [false, topicRow.id])
+})
+
+test('updateTopic merges fields, returns null when missing and maps unique violations', async () => {
+  calls.length = 0
+  responder = (sql, params) => sql.startsWith('UPDATE topics') ? { rows: [{ ...topicRow, title: params[1], status: params[7] }], rowCount: 1 } : { rows: [topicRow], rowCount: 1 }
+  const updated = await updateTopic(topicRow.id, { title: '新 标题', status: 'planned' })
+  assert.deepEqual([updated.title, updated.status], ['新 标题', 'planned'])
+  assert.equal(calls.find(({ sql }) => sql.startsWith('UPDATE topics')).params[2], '新标题')
+
+  responder = () => ({ rows: [], rowCount: 0 })
+  assert.equal(await updateTopic(topicRow.id, { status: 'idea' }), null)
+
+  responder = (sql) => { if (sql.startsWith('UPDATE topics')) throw Object.assign(new Error('dup'), { code: '23505' }); return { rows: [topicRow], rowCount: 1 } }
+  await assert.rejects(updateTopic(topicRow.id, { status: 'idea' }), /已存在同名选题/)
+  responder = (sql) => { if (sql.startsWith('UPDATE topics')) throw new Error('database unavailable'); return { rows: [topicRow], rowCount: 1 } }
+  await assert.rejects(updateTopic(topicRow.id, { status: 'idea' }), /database unavailable/)
+})
+
+test('deleteTopic reports whether a row was removed', async () => {
+  responder = () => ({ rows: [], rowCount: 1 })
+  assert.equal(await deleteTopic(topicRow.id), true)
+  responder = () => ({ rows: [], rowCount: 0 })
+  assert.equal(await deleteTopic(topicRow.id), false)
 })

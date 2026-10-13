@@ -1,8 +1,10 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Download, Link2, Loader2, Sparkles } from 'lucide-react'
-import { studioDraftSchema, type StudioDraft } from '@redscope/contracts'
+import { ArrowUpRight, CheckCircle2, Download, Lightbulb, Link2, Loader2, Sparkles } from 'lucide-react'
+import { studioDraftSchema, type StudioDraft, type Topic } from '@redscope/contracts'
+import { fetchTopics, updateTopic } from '../../lib/import-api'
+import { topicStudioDirection } from '../../lib/topics'
 import { buildPublicationBundle, publicationText, studioPublicationProblems } from '../../lib/studio-export'
 import { referenceAuthor, studioImageProxyUrl } from '../../lib/studio-reference-images'
 
@@ -18,13 +20,15 @@ function download(bytes: Uint8Array, name: string) {
 
 /**
  * Display the X-to-Xiaohongshu editor, source analysis, original reference images and export actions.
- * @param props Optional schema-valid initial draft for embedded previews and tests.
+ * @param props.initialDraft Optional schema-valid initial draft for embedded previews and tests.
+ * @param props.topicId Optional topic-library id; prefills the creative direction, moves the topic to
+ * 「创作中」 and offers marking it 「已发布」. An unknown id shows an inline error and the editor still works.
  * @returns An accessible responsive creation workspace.
  * @remarks Preserves overlong generated text, identifies exact publication issues and
  * blocks export until edits meet platform limits. User actions fetch authenticated generation, save a local draft, write the
  * clipboard and download a ZIP; errors are displayed inline. Never publishes a note.
  */
-export function StudioWorkspace({ initialDraft = null }: { initialDraft?: StudioDraft | null } = {}) {
+export function StudioWorkspace({ initialDraft = null, topicId = null }: { initialDraft?: StudioDraft | null; topicId?: string | null } = {}) {
   const [url, setUrl] = useState(initialDraft?.source.url ?? '')
   const [text, setText] = useState(''); const [images, setImages] = useState(''); const [direction, setDirection] = useState('')
   const [draft, setDraft] = useState<StudioDraft | null>(initialDraft)
@@ -34,6 +38,7 @@ export function StudioWorkspace({ initialDraft = null }: { initialDraft?: Studio
   const [author, setAuthor] = useState(initialDraft ? referenceAuthor(initialDraft.source) : '')
   const [busy, setBusy] = useState(false); const [exporting, setExporting] = useState(false)
   const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [restored, setRestored] = useState(false)
+  const [topic, setTopic] = useState<Topic | null>(null)
   const request = useRef<AbortController | null>(null)
   const publicationProblems = draft ? studioPublicationProblems(draft.copy) : []
   const authorInvalid = Boolean(selectedImages.length && addWatermark && !/^@?[A-Za-z0-9_]{1,50}$/.test(author.trim()))
@@ -51,6 +56,28 @@ export function StudioWorkspace({ initialDraft = null }: { initialDraft?: Studio
     setRestored(true)
     return () => request.current?.abort()
   }, [initialDraft])
+
+  useEffect(() => {
+    if (!topicId) return
+    let cancelled = false
+    fetchTopics().then(async (topics) => {
+      const found = topics.find((item) => item.id === topicId)
+      if (cancelled) return
+      if (!found) { setError('没有找到这个选题，可能已被删除'); return }
+      setTopic(found); setDirection(topicStudioDirection(found))
+      if (found.status === 'idea' || found.status === 'planned') {
+        const saved = await updateTopic(found.id, { status: 'drafting' })
+        if (!cancelled) setTopic(saved)
+      }
+    }).catch((cause) => { if (!cancelled) setError(cause instanceof Error ? `选题读取失败：${cause.message}` : '选题读取失败') })
+    return () => { cancelled = true }
+  }, [topicId])
+
+  async function markTopicPublished() {
+    if (!topic) return
+    try { setTopic(await updateTopic(topic.id, { status: 'published' })); setNotice(`选题「${topic.title}」已标记为已发布`) }
+    catch (cause) { setError(cause instanceof Error ? cause.message : '选题状态更新失败') }
+  }
 
   useEffect(() => {
     if (!restored || !draft) return
@@ -102,6 +129,14 @@ export function StudioWorkspace({ initialDraft = null }: { initialDraft?: Studio
       <div><p className="mb-2 text-xs font-medium tracking-[.16em] text-[var(--brand-accent)]">REDSCOPE / CREATE</p><h1 className="text-2xl font-semibold tracking-tight">一条推文，一篇新笔记。</h1><p className="mt-2 text-sm text-[var(--text-secondary)]">从 X 的观点出发，整理成适合小红书的文案，搭配原图作为参考。</p></div>
       <span className="rounded-full bg-[var(--surface-inset)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">原图参考 · 作者署名</span>
     </header>
+    {topic && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--card)] px-4 py-3 text-sm">
+      <span className="flex min-w-0 items-center gap-2"><Lightbulb className="size-4 shrink-0 text-[var(--brand-accent)]" /><span className="truncate">正在为选题「{topic.title}」创作 · {topic.status === 'published' ? '已发布' : '创作中'}</span></span>
+      <span className="flex shrink-0 items-center gap-3">
+        {topic.status !== 'published' && <button type="button" onClick={() => void markTopicPublished()} className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)]"><CheckCircle2 className="size-3.5" />标记为已发布</button>}
+        <a href="/topics" className="text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)]">返回选题库</a>
+      </span>
+      <p className="w-full text-xs text-[var(--text-faint)]">已把选题填入「创作方向」。内容工坊仍需要一条推文作为素材，AI 只依据素材写作，不会凭选题编造内容。</p>
+    </div>}
     <div aria-live="polite">{notice && <p className="rounded-lg bg-[var(--status-good-tint)] px-4 py-3 text-sm text-[var(--status-good-text)]">{notice}</p>}</div>
     {error && <p role="alert" className="rounded-lg bg-[var(--status-critical-tint)] px-4 py-3 text-sm text-[var(--status-critical-text)]">{error}</p>}
     <div className="grid items-start gap-6 xl:grid-cols-[340px_minmax(0,1fr)]">

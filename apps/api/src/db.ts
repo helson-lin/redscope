@@ -1,10 +1,11 @@
+import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { Pool, type PoolClient } from 'pg'
 import { buildContentItemId, contentGrowthWindows } from '@redscope/contracts'
 import { mergeAccountImports } from './account-imports.ts'
 import { buildContentItemGrowth, type GrowthSnapshot } from './content-growth.ts'
-import type { AccountProfile, AccountProfileUpdate, AppSettings, AppSettingsUpdate, ContentItem, ContentItemGrowth, ContentItemSnapshot, ContentItemUpdate, ImportSummary, MetricKey, NoteDetailSeriesMetricKey, NoteDetailSummary, StoredFile, XhsImportResult, XhsSyncFileResult, XhsSyncRun } from '@redscope/contracts'
+import type { AccountProfile, AccountProfileUpdate, Topic, TopicCreate, TopicStatus, TopicUpdate, AppSettings, AppSettingsUpdate, ContentItem, ContentItemGrowth, ContentItemSnapshot, ContentItemUpdate, ImportSummary, MetricKey, NoteDetailSeriesMetricKey, NoteDetailSummary, StoredFile, XhsImportResult, XhsSyncFileResult, XhsSyncRun } from '@redscope/contracts'
 
 const connectionString = process.env.DATABASE_URL ?? 'postgres://redscope:redscope@localhost:5432/redscope'
 
@@ -12,7 +13,7 @@ export const pool = new Pool({ connectionString, max: 10 })
 
 /** Apply idempotent schema migrations; takes no parameters, returns void, and throws on file or SQL errors. */
 export async function migrate() {
-  for (const name of ['001_init.sql', '002_object_storage.sql', '003_content_items.sql', '004_content_item_editing.sql', '005_content_items_source_item_id_index.sql', '006_content_items_tags.sql', '007_content_item_tags_table.sql', '008_content_items_agent_error.sql', '009_content_item_profiles.sql', '010_note_detail.sql', '011_xhs_sync.sql', '012_account_overview_metrics.sql', '013_app_settings.sql', '014_app_settings_theme.sql', '015_account_publish_metrics.sql', '016_account_profile.sql']) {
+  for (const name of ['001_init.sql', '002_object_storage.sql', '003_content_items.sql', '004_content_item_editing.sql', '005_content_items_source_item_id_index.sql', '006_content_items_tags.sql', '007_content_item_tags_table.sql', '008_content_items_agent_error.sql', '009_content_item_profiles.sql', '010_note_detail.sql', '011_xhs_sync.sql', '012_account_overview_metrics.sql', '013_app_settings.sql', '014_app_settings_theme.sql', '015_account_publish_metrics.sql', '016_account_profile.sql', '017_topics.sql']) {
     const migrationUrl = new URL(`../migrations/${name}`, import.meta.url)
     const sql = await readFile(fileURLToPath(migrationUrl), 'utf8')
     await pool.query(sql)
@@ -765,4 +766,99 @@ export async function updateAccountProfile(update: AccountProfileUpdate): Promis
     [next.positioning, next.audience, next.goal, next.stage, JSON.stringify(next.contentPillars), next.persona, next.avoid, next.benchmarkAccounts],
   )
   return mapAccountProfile(result.rows[0])
+}
+
+/**
+ * 生成选题去重用的标题键：去掉所有空白并统一小写。
+ * @param title 选题标题。
+ * @returns 去重键。
+ */
+export function topicTitleKey(title: string): string {
+  return title.replace(/\s+/g, '').toLowerCase()
+}
+
+function mapTopic(row: Record<string, unknown>): Topic {
+  return {
+    id: String(row.id),
+    title: String(row.title),
+    angle: String(row.angle ?? ''),
+    rationale: String(row.rationale ?? ''),
+    pillar: row.pillar === null || row.pillar === undefined ? null : String(row.pillar),
+    note: String(row.note ?? ''),
+    status: row.status as Topic['status'],
+    source: row.source as Topic['source'],
+    sourceItemId: row.source_item_id === null || row.source_item_id === undefined ? null : String(row.source_item_id),
+    sourceItemTitle: row.source_item_title === null || row.source_item_title === undefined ? null : String(row.source_item_title),
+    createdAt: new Date(row.created_at as Date | string).toISOString(),
+    updatedAt: new Date(row.updated_at as Date | string).toISOString(),
+  }
+}
+
+/**
+ * 列出选题，按最近更新排序。
+ * @param status 可选，只返回该状态的选题。
+ * @returns 选题列表。
+ * @throws 数据库查询失败时抛出原始错误。
+ */
+export async function listTopics(status?: TopicStatus): Promise<Topic[]> {
+  const result = status
+    ? await pool.query('SELECT * FROM topics WHERE status = $1 ORDER BY updated_at DESC', [status])
+    : await pool.query('SELECT * FROM topics ORDER BY updated_at DESC')
+  return result.rows.map(mapTopic)
+}
+
+/**
+ * 新建选题；与未放弃的选题标题重复（忽略空白和大小写）时不新建，返回已有选题。
+ * @param input 已通过 topicCreateSchema 校验的选题。
+ * @returns topic 为新建或已有的选题，created 表示是否新建。
+ * @throws 数据库写入失败时抛出原始错误。
+ * @remarks 依赖部分唯一索引 topics_active_title_key，并发重复提交也只会保留一条。
+ */
+export async function createTopic(input: TopicCreate): Promise<{ topic: Topic; created: boolean }> {
+  const key = topicTitleKey(input.title)
+  const inserted = await pool.query(
+    `INSERT INTO topics (id, title, title_key, angle, rationale, pillar, source, source_item_id, source_item_title)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     ON CONFLICT (title_key) WHERE status <> 'dropped' DO NOTHING
+     RETURNING *`,
+    [randomUUID(), input.title, key, input.angle, input.rationale, input.pillar, input.source, input.sourceItemId, input.sourceItemTitle],
+  )
+  if (inserted.rowCount) return { topic: mapTopic(inserted.rows[0]), created: true }
+  const existing = await pool.query(`SELECT * FROM topics WHERE title_key = $1 AND status <> 'dropped' LIMIT 1`, [key])
+  return { topic: mapTopic(existing.rows[0]), created: false }
+}
+
+/**
+ * 部分更新选题，未提供的字段保持原值。
+ * @param id 选题 id。
+ * @param update 已通过 topicUpdateSchema 校验的字段。
+ * @returns 更新后的选题；不存在时返回 null。
+ * @throws Error 改名或恢复后与另一个未放弃的选题重复时抛出「已存在同名选题」；其余数据库错误原样抛出。
+ */
+export async function updateTopic(id: string, update: TopicUpdate): Promise<Topic | null> {
+  const current = await pool.query('SELECT * FROM topics WHERE id = $1', [id])
+  if (!current.rowCount) return null
+  const next = { ...mapTopic(current.rows[0]), ...update }
+  try {
+    const result = await pool.query(
+      `UPDATE topics SET title = $2, title_key = $3, angle = $4, rationale = $5, pillar = $6, note = $7, status = $8, updated_at = NOW()
+       WHERE id = $1 RETURNING *`,
+      [id, next.title, topicTitleKey(next.title), next.angle, next.rationale, next.pillar, next.note, next.status],
+    )
+    return result.rowCount ? mapTopic(result.rows[0]) : null
+  } catch (error) {
+    if ((error as { code?: string }).code === '23505') throw new Error('已存在同名选题')
+    throw error
+  }
+}
+
+/**
+ * 删除选题。
+ * @param id 选题 id。
+ * @returns 是否删除了一条记录。
+ * @throws 数据库写入失败时抛出原始错误。
+ */
+export async function deleteTopic(id: string): Promise<boolean> {
+  const result = await pool.query('DELETE FROM topics WHERE id = $1', [id])
+  return Boolean(result.rowCount)
 }

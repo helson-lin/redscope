@@ -7,8 +7,8 @@ import StudioPage from '../../app/(dashboard)/studio/page.tsx'
 
 const draft = { source: { id: '123', url: 'https://x.com/example/status/123', author: 'example', text: '<script>bad</script>', images: ['https://pbs.twimg.com/media/example.jpg'], mode: 'public', warnings: ['仅分析单条'] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', copy: { summary: '摘要', imageAnalysis: [], title: '草稿标题', body: '草稿正文', tags: ['分享'], cards: [{ heading: '封面', body: '内容' }, { heading: '要点一', body: '内容一' }, { heading: '要点二', body: '内容二' }] } }
 
-test('route renders safe empty workspace with required link and disabled generation', () => {
-  const html = renderToStaticMarkup(createElement(StudioPage))
+test('route renders safe empty workspace with required link and disabled generation', async () => {
+  const html = renderToStaticMarkup(await StudioPage({ searchParams: Promise.resolve({}) }))
   assert.match(html, /X 推文链接/); assert.match(html, /type="url"/); assert.match(html, /生成小红书草稿/); assert.match(html, /disabled=""/)
   assert.doesNotMatch(html, /导出发布包 ZIP/)
 })
@@ -37,4 +37,9 @@ test('overlong generated text remains editable with specific publication warning
   assert.match(html, /草稿已保留完整内容/); assert.match(html, /标题超过 20 字符（当前 21）/); assert.match(html, /正文超过 800 字符/)
   assert.ok(html.includes('题'.repeat(21))); assert.ok(html.includes('文'.repeat(801)))
   assert.match(html, /disabled=""[^>]*>.*?导出发布包 ZIP/s)
+})
+
+test('route passes a single topic id to the workspace and ignores repeated params', async () => {
+  assert.equal((await StudioPage({ searchParams: Promise.resolve({ topic: 'abc' }) })).props.topicId, 'abc')
+  assert.equal((await StudioPage({ searchParams: Promise.resolve({ topic: ['a', 'b'] }) })).props.topicId, null)
 })

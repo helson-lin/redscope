@@ -11,6 +11,7 @@ import { logger } from "hono/logger";
 import { analyzeContentItem } from "./analyze.ts";
 import { createStudioRoutes } from "./content-studio.ts";
 import { buildStudioAccountContext } from "./studio-context.ts";
+import { createTopicRoutes } from "./topics.ts";
 import {
   chatRequestSchema,
   chatWithAccount,
@@ -18,6 +19,8 @@ import {
 } from "./chat.ts";
 import {
   backfillContentItemIds,
+  createTopic,
+  deleteTopic,
   getAccountProfile,
   getAppSettings,
   getContentItem,
@@ -27,6 +30,7 @@ import {
   getLatestImport,
   getLatestNoteDetail,
   listImports,
+  listTopics,
   markContentItemAnalysisFailed,
   migrate,
   pool,
@@ -35,6 +39,7 @@ import {
   updateAccountProfile,
   updateAppSettings,
   updateContentItem,
+  updateTopic,
 } from "./db.ts";
 import { sendTestBarkNotification } from "./fluctuation.ts";
 import { maxImportFileBytes, persistImport } from "./ingest.ts";
@@ -507,6 +512,17 @@ app.patch("/api/settings", async (context) => {
     );
   return context.json({ data: await updateAppSettings(parsed.data) });
 });
+
+app.route(
+  "/api/topics",
+  createTopicRoutes({
+    listTopics,
+    createTopic,
+    updateTopic,
+    deleteTopic,
+    getAccountProfile,
+  }),
+);
 
 app.get("/api/account-profile", async (context) =>
   context.json({ data: await getAccountProfile() }),

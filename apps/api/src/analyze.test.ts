@@ -36,7 +36,7 @@ async function withDeepSeek(reply: unknown, run: (requests: Array<Record<string,
 
 const validReply = {
   summary: '观看高于同类中位数', strengths: ['观看 P75 以上'], issues: [], titleAdvice: '加入具体工具名',
-  topicSuggestions: [{ title: '工具横评' }], tags: ['工具测评', '杂谈'],
+  topicSuggestions: [{ title: '工具横评', pillar: '工具测评' }, { title: '闲聊', pillar: '杂谈' }], tags: ['工具测评', '杂谈'],
 }
 
 test('buildAnalyzePrompt uses median benchmarks, profile, goal focus, note detail and pillar tag rules', () => {
@@ -49,6 +49,7 @@ test('buildAnalyzePrompt uses median benchmarks, profile, goal focus, note detai
   assert.match(prompt, /账号目标是涨粉/)
   assert.match(prompt, /完播率\(%\)：32/)
   assert.match(prompt, /tags 只能从账号内容支柱中选 1-2 个：「工具测评」「效率教程」/)
+  assert.match(prompt, /pillar（所属内容支柱/)
 })
 
 test('buildAnalyzePrompt degrades gracefully without profile or note detail', () => {
@@ -57,12 +58,14 @@ test('buildAnalyzePrompt degrades gracefully without profile or note detail', ()
   assert.match(prompt, /暂无单篇数据明细/)
   assert.match(prompt, /tags 给 2-4 个选题类型标签/)
   assert.doesNotMatch(prompt, /账号目标是/)
+  assert.doesNotMatch(prompt, /pillar/)
 })
 
 test('analyzeContentItem sends a low-temperature JSON request and constrains tags to pillars', async () => {
   await withDeepSeek(validReply, async (requests) => {
     const result = await analyzeContentItem(items[0], items, { now, profile })
     assert.deepEqual(result.tags, ['工具测评'])
+    assert.deepEqual(result.topicSuggestions, [{ title: '工具横评', pillar: '工具测评' }, { title: '闲聊' }])
     assert.equal(requests[0].temperature, 0.2)
     assert.deepEqual(requests[0].response_format, { type: 'json_object' })
   })

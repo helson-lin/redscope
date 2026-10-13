@@ -1,4 +1,4 @@
-import { accountProfileSchema, type AccountProfileUpdate, appSettingsSchema, type AppSettingsUpdate, contentItemGrowthListSchema, contentItemSchema, contentItemSnapshotListSchema, importSummaryListSchema, noteDetailSummarySchema, type ContentItem, type ContentItemUpdate, xhsConnectionSchema, xhsImportResultSchema, xhsLoginAttemptSchema, type XhsImportResult } from '@redscope/contracts'
+import { accountProfileSchema, type AccountProfileUpdate, topicListSchema, topicSchema, type TopicCreateInput, type TopicStatus, type TopicUpdate, appSettingsSchema, type AppSettingsUpdate, contentItemGrowthListSchema, contentItemSchema, contentItemSnapshotListSchema, importSummaryListSchema, noteDetailSummarySchema, type ContentItem, type ContentItemUpdate, xhsConnectionSchema, xhsImportResultSchema, xhsLoginAttemptSchema, type XhsImportResult } from '@redscope/contracts'
 
 type ImportResponse = {
   data: XhsImportResult
@@ -270,4 +270,58 @@ export async function updateAccountProfile(update: AccountProfileUpdate) {
   }))
   const body = await response.json() as { data: unknown }
   return accountProfileSchema.parse(body.data)
+}
+
+/**
+ * 读取选题列表（按最近更新排序）。
+ * @param status 可选，只返回该状态的选题。
+ * @returns 已校验的选题列表。
+ * @throws Error 请求失败（带服务端错误信息）或响应格式不符时。
+ */
+export async function fetchTopics(status?: TopicStatus) {
+  const response = await parseResponse(await fetch(status ? `/api/topics?status=${status}` : '/api/topics'))
+  const body = await response.json() as { data: unknown }
+  return topicListSchema.parse(body.data)
+}
+
+/**
+ * 加入选题；与未放弃的选题重名时服务端不新建，返回已有选题。
+ * @param input 选题内容，pillar 必须是账号画像中的内容支柱。
+ * @returns topic 为新建或已有的选题，created 表示是否新建。
+ * @throws Error 校验失败、支柱不存在、请求失败或响应格式不符时。
+ */
+export async function createTopic(input: TopicCreateInput) {
+  const response = await parseResponse(await fetch('/api/topics', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  }))
+  const body = await response.json() as { data: unknown; created: boolean }
+  return { topic: topicSchema.parse(body.data), created: body.created === true }
+}
+
+/**
+ * 部分更新选题。
+ * @param id 选题 id。
+ * @param update 要修改的字段。
+ * @returns 更新后的选题。
+ * @throws Error 选题不存在、重名、支柱不存在、请求失败或响应格式不符时。
+ */
+export async function updateTopic(id: string, update: TopicUpdate) {
+  const response = await parseResponse(await fetch(`/api/topics/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(update),
+  }))
+  const body = await response.json() as { data: unknown }
+  return topicSchema.parse(body.data)
+}
+
+/**
+ * 删除选题。
+ * @param id 选题 id。
+ * @throws Error 选题不存在或请求失败时。
+ */
+export async function deleteTopic(id: string) {
+  await parseResponse(await fetch(`/api/topics/${encodeURIComponent(id)}`, { method: 'DELETE' }))
 }

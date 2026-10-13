@@ -3,6 +3,7 @@ import {
   FileText,
   History,
   LayoutDashboard,
+  Lightbulb,
   Sparkles,
   UploadCloud,
   type LucideIcon,
@@ -18,6 +19,7 @@ export const navigation: NavGroup[] = [
     label: "工作台",
     items: [
       { label: "AI 助手", href: "/", icon: Sparkles },
+      { label: "选题库", href: "/topics", icon: Lightbulb },
       { label: "内容工坊", href: "/studio", icon: Sparkles },
       { label: "数据概览", href: "/overview", icon: LayoutDashboard },
       { label: "趋势分析", href: "/trends", icon: BarChart3 },

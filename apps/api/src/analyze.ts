@@ -1,7 +1,7 @@
 import { agentAnalysisSchema, topicSuggestionSchema, contentItemTagSchema } from '@redscope/contracts'
 import { z } from 'zod'
 import type { AccountProfile, ContentItem, ContentItemGrowth, NoteDetailSummary } from '@redscope/contracts'
-import { constrainTagsToPillars, formatAccountProfileForPrompt, goalFocusForPrompt } from './account-profile.ts'
+import { constrainPillar, constrainTagsToPillars, formatAccountProfileForPrompt, goalFocusForPrompt } from './account-profile.ts'
 import { buildContentBenchmark, formatBenchmarkForPrompt } from './content-benchmark.ts'
 
 const analyzeResponseSchema = z.object({
@@ -100,11 +100,11 @@ ${detail}
 - 对比口径中带「注意」的限制必须体现在结论里：累计值未对齐时，不要仅凭曝光、观看等数量指标判定好坏，优先看比率指标
 ${goalFocus ? `- ${goalFocus}\n` : ''}- 账号画像已填写时，判断本篇是否符合定位与目标人群；建议不能违反画像中的禁区与人设
 - titleAdvice 必须给出针对这篇笔记标题的具体修改建议，不能只是泛泛而谈
-- topicSuggestions 给 2-3 条后续可以尝试的选题方向，需落在账号定位与内容支柱内（若已填写），每条包含 title，可选 angle（切入角度）和 rationale（为什么，需要基于本篇或对比数据）
+- topicSuggestions 给 2-3 条后续可以尝试的选题方向，需落在账号定位与内容支柱内（若已填写），每条包含 title，可选 angle（切入角度）和 rationale（为什么，需要基于本篇或对比数据）${pillars.length ? '，以及 pillar（所属内容支柱，只能是上面列出的支柱之一）' : ''}
 - ${tagRule}
 - 用中文输出
 
-请输出 json，字段为 summary（一句话总体判断）、strengths（数组）、issues（数组）、titleAdvice（字符串）、topicSuggestions（数组，每项 { title, angle?, rationale? }）、tags（字符串数组）`
+请输出 json，字段为 summary（一句话总体判断）、strengths（数组）、issues（数组）、titleAdvice（字符串）、topicSuggestions（数组，每项 { title, angle?, rationale?${pillars.length ? ', pillar?' : ''} }）、tags（字符串数组）`
 }
 
 /**
@@ -112,7 +112,7 @@ ${goalFocus ? `- ${goalFocus}\n` : ''}- 账号画像已填写时，判断本篇�
  * @param item 目标笔记。
  * @param importItems 同一批导入的全部笔记，用作账号内对比组。
  * @param context 可选的成长快照、单篇明细、账号画像与参考时间，见 AnalyzeContext。
- * @returns 结构化诊断结果；账号画像有内容支柱时，tags 只保留属于支柱的标签（可能为空）。
+ * @returns 结构化诊断结果；tags 与每条选题的 pillar 都约束在账号内容支柱内（tags 可能为空，不属于任何支柱的 pillar 会被去掉）。
  * @throws Error 未配置 DEEPSEEK_API_KEY、请求超时（45 秒）或失败、返回非 JSON 或格式不符时。
  */
 export async function analyzeContentItem(item: ContentItem, importItems: ContentItem[], context: AnalyzeContext = {}): Promise<AnalyzeResult> {
@@ -163,5 +163,13 @@ export async function analyzeContentItem(item: ContentItem, importItems: Content
 
   const parsed = analyzeResponseSchema.safeParse(decoded)
   if (!parsed.success) throw new Error(`DeepSeek 返回内容格式不符合预期：${parsed.error.message}`)
-  return { ...parsed.data, tags: constrainTagsToPillars(parsed.data.tags, context.profile?.contentPillars ?? []) }
+  const pillars = context.profile?.contentPillars ?? []
+  return {
+    ...parsed.data,
+    tags: constrainTagsToPillars(parsed.data.tags, pillars),
+    topicSuggestions: parsed.data.topicSuggestions.map(({ pillar, ...suggestion }) => {
+      const kept = constrainPillar(pillar, pillars)
+      return kept ? { ...suggestion, pillar: kept } : suggestion
+    }),
+  }
 }

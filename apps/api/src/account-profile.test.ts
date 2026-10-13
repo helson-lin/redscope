@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { accountProfileUpdateSchema, type AccountProfile } from '@redscope/contracts'
-import { constrainTagsToPillars, formatAccountProfileForPrompt, goalFocusForPrompt, isAccountProfileEmpty } from './account-profile.ts'
+import { constrainPillar, constrainTagsToPillars, formatAccountProfileForPrompt, goalFocusForPrompt, isAccountProfileEmpty } from './account-profile.ts'
 
 const empty: AccountProfile = {
   positioning: '', audience: '', goal: null, stage: '', contentPillars: [], persona: '', avoid: '', benchmarkAccounts: '', updatedAt: null,
@@ -42,4 +42,11 @@ test('accountProfileUpdateSchema validates pillars and rejects unknown fields', 
   assert.equal(accountProfileUpdateSchema.safeParse({ goal: 'viral' }).success, false)
   assert.equal(accountProfileUpdateSchema.safeParse({ updatedAt: null }).success, false)
   assert.deepEqual(accountProfileUpdateSchema.parse({ positioning: '  AI 工具  ', goal: null }), { positioning: 'AI 工具', goal: null })
+})
+
+test('constrainPillar keeps only known pillars', () => {
+  assert.equal(constrainPillar(' 教程 ', ['教程']), '教程')
+  assert.equal(constrainPillar('杂谈', ['教程']), undefined)
+  assert.equal(constrainPillar(undefined, ['教程']), undefined)
+  assert.equal(constrainPillar('教程', []), undefined)
 })

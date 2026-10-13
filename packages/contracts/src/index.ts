@@ -56,9 +56,13 @@ export const agentStatusSchema = z.enum(['not-analyzed', 'queued', 'completed', 
 
 export const topicSuggestionSchema = z.object({
   title: z.string().min(1).max(500),
+  // 所属内容支柱（账号画像有支柱时由 AI 选择，不属于任何支柱时缺省）
+  pillar: z.string().min(1).max(12).optional(),
   angle: z.string().max(1000).optional(),
   rationale: z.string().max(2000).optional(),
 })
+
+export type TopicSuggestion = z.infer<typeof topicSuggestionSchema>
 
 export const agentAnalysisSchema = z.object({
   summary: z.string().min(1).max(1000),
@@ -462,3 +466,4 @@ export const accountProfileUpdateSchema = z.object(accountProfileFields).partial
 export type AccountProfileUpdate = z.infer<typeof accountProfileUpdateSchema>
 
 export * from './content-studio.ts'
+export * from './topics.ts'
