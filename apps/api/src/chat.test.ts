@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chatRequestSchema, chatWithAccountStream, readDeepSeekStream } from './chat.ts'
+import { buildSystemPrompt, chatRequestSchema, chatWithAccountStream, readDeepSeekStream } from './chat.ts'
 import { curlWebPage, userProvidedUrls } from './web-tool.ts'
 
 function chunks(parts: Uint8Array[]) {
@@ -135,4 +135,29 @@ test('requires a web tool call when the latest user message contains a URL', asy
     if (originalSandbox === undefined) delete process.env.WEB_SANDBOX_URL
     else process.env.WEB_SANDBOX_URL = originalSandbox
   }
+})
+
+const promptItem = (id: string, views: number, tags: string[] = []) => ({
+  id, title: `笔记${id}`, publishedAt: '2026-09-13T00:00:00.000Z', contentType: '视频', impressions: views * 10, views,
+  coverClickRate: 8, likes: 10, comments: 1, favorites: 5, shares: 1, followersGained: 2, averageWatchSeconds: 0, tags,
+})
+
+test('system prompt carries precomputed account benchmarks and selected-note comparison', () => {
+  const input = chatRequestSchema.parse({
+    messages: [{ role: 'user', content: '这篇怎么样' }],
+    contentItems: [promptItem('a', 100, ['教程']), promptItem('b', 200, ['教程']), promptItem('c', 300), promptItem('d', 400)],
+    selectedItemIds: ['d'],
+  })
+  const prompt = buildSystemPrompt(input, new Date('2026-10-13T00:00:00Z'))
+  assert.match(prompt, /- 视频（4 篇）：观看中位数 250/)
+  assert.match(prompt, /\[d\] 笔记d \| 视频 \| 发布 30 天/)
+  assert.match(prompt, /《笔记d》\n对比口径：比较当前累计值/)
+  assert.doesNotMatch(prompt, /"impressions"/)
+})
+
+test('system prompt handles empty accounts', () => {
+  const prompt = buildSystemPrompt(chatRequestSchema.parse({ messages: [{ role: 'user', content: '你好' }] }))
+  assert.match(prompt, /暂无账号级数据/)
+  assert.match(prompt, /暂无已导入内容/)
+  assert.match(prompt, /未选择具体视频/)
 })

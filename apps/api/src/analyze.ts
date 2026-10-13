@@ -1,6 +1,7 @@
 import { agentAnalysisSchema, topicSuggestionSchema, contentItemTagSchema } from '@redscope/contracts'
 import { z } from 'zod'
-import type { ContentItem } from '@redscope/contracts'
+import type { ContentItem, ContentItemGrowth, NoteDetailSummary } from '@redscope/contracts'
+import { buildContentBenchmark, formatBenchmarkForPrompt } from './content-benchmark.ts'
 
 const analyzeResponseSchema = z.object({
   summary: agentAnalysisSchema.shape.summary,
@@ -13,19 +14,40 @@ const analyzeResponseSchema = z.object({
 
 export type AnalyzeResult = z.infer<typeof analyzeResponseSchema>
 
-function average(items: ContentItem[], key: 'impressions' | 'views' | 'coverClickRate' | 'followersGained') {
-  if (!items.length) return 0
-  return items.reduce((sum, item) => sum + item[key], 0) / items.length
+export type AnalyzeContext = {
+  /** 参考时间，默认当前时间。 */
+  now?: Date
+  /** 同批次各笔记的发布后第 N 天快照，用于按天数对齐比较。 */
+  growth?: ContentItemGrowth[]
+  /** 本篇最新的单篇数据明细（完播率、2 秒退出率、粉丝占比等）。 */
+  noteDetail?: NoteDetailSummary | null
 }
 
-function buildPrompt(item: ContentItem, importItems: ContentItem[]) {
-  const baseline = {
-    平均曝光: Math.round(average(importItems, 'impressions')),
-    平均观看: Math.round(average(importItems, 'views')),
-    平均封面点击率: Number(average(importItems, 'coverClickRate').toFixed(2)),
-    平均涨粉: Number(average(importItems, 'followersGained').toFixed(2)),
-    样本数: importItems.length,
-  }
+const noteDetailLabels: Record<keyof NoteDetailSummary['metrics'], string> = {
+  impressions: '曝光',
+  views: '观看',
+  coverClickRate: '封面点击率(%)',
+  averageWatchSeconds: '人均观看时长(秒)',
+  completionRate: '完播率(%)',
+  exitRate2s: '2 秒退出率(%)',
+  followersGained: '涨粉',
+  impressionsFanShare: '曝光中粉丝占比(%)',
+  viewsFanShare: '观看中粉丝占比(%)',
+  coverClickRateFanShare: '封面点击率粉丝占比(%)',
+  averageWatchSecondsFanShare: '人均观看时长粉丝占比(%)',
+  completionRateFanShare: '完播率粉丝占比(%)',
+  exitRate2sFanShare: '2 秒退出率粉丝占比(%)',
+}
+
+/**
+ * 构建单篇笔记诊断的提示词：本篇数据 + 服务端预先算好的账号内对比基准 + 单篇明细。
+ * @param item 目标笔记。
+ * @param importItems 同一批导入的全部笔记。
+ * @param context 可选的成长快照、单篇明细与参考时间。
+ * @returns 发送给模型的完整中文提示词。
+ */
+export function buildAnalyzePrompt(item: ContentItem, importItems: ContentItem[], context: AnalyzeContext = {}): string {
+  const benchmark = buildContentBenchmark(item, importItems, { now: context.now ?? new Date(), growth: context.growth })
 
   const target = {
     标题: item.title,
@@ -43,27 +65,44 @@ function buildPrompt(item: ContentItem, importItems: ContentItem[]) {
     弹幕: item.danmaku,
   }
 
-  return `你是小红书数据分析助手，只能依据下面给出的 json 数字做判断。
+  const detailEntries = Object.entries(context.noteDetail?.metrics ?? {}) as Array<[keyof NoteDetailSummary['metrics'], number]>
+  const detail = detailEntries.length
+    ? detailEntries.map(([key, value]) => `- ${noteDetailLabels[key]}：${value}`).join('\n')
+    : '暂无单篇数据明细（完播率、2 秒退出率、粉丝占比等无法判断，不要臆测）。'
+
+  return `你是小红书数据分析助手，只能依据下面给出的数据做判断。
 
 这篇笔记的数据：
 ${JSON.stringify(target, null, 2)}
 
-同一批次导入的全部笔记均值（作为对比基准）：
-${JSON.stringify(baseline, null, 2)}
+账号内对比（已由系统算好，直接引用，不要自己重新计算或换算）：
+${formatBenchmarkForPrompt(benchmark)}
+
+单篇数据明细：
+${detail}
 
 要求：
-- 只能基于给出的数字下结论，不能编造小红书平台算法或推荐机制
+- 只能基于给出的数据下结论，不能编造小红书平台算法或推荐机制
 - 不能给"多发优质内容""保持更新频率"这类无法从数据推出的正确废话
-- 结论要具体点出这篇笔记哪些指标高于或低于均值、幅度大致如何
+- 结论要具体点出哪些指标高于或低于中位数、处于什么分位；分位在 P40-P60 之间视为正常水平，不要夸大为优势或问题
+- 对比口径中带「注意」的限制必须体现在结论里：累计值未对齐时，不要仅凭曝光、观看等数量指标判定好坏，优先看比率指标
 - titleAdvice 必须给出针对这篇笔记标题的具体修改建议，不能只是泛泛而谈
-- topicSuggestions 给 2-3 条后续可以尝试的选题方向，每条包含 title，可选 angle（切入角度）和 rationale（为什么，需要基于本篇或均值数据）
+- topicSuggestions 给 2-3 条后续可以尝试的选题方向，每条包含 title，可选 angle（切入角度）和 rationale（为什么，需要基于本篇或对比数据）
 - tags 给 2-4 个选题类型标签（如「工具推荐」「教程」「测评」「观点」「合集」），不要输出与内容无关的泛标签
 - 用中文输出
 
 请输出 json，字段为 summary（一句话总体判断）、strengths（数组）、issues（数组）、titleAdvice（字符串）、topicSuggestions（数组，每项 { title, angle?, rationale? }）、tags（字符串数组）`
 }
 
-export async function analyzeContentItem(item: ContentItem, importItems: ContentItem[]): Promise<AnalyzeResult> {
+/**
+ * 调用 DeepSeek 对单篇笔记做 AI 诊断。
+ * @param item 目标笔记。
+ * @param importItems 同一批导入的全部笔记，用作账号内对比组。
+ * @param context 可选的成长快照、单篇明细与参考时间，见 AnalyzeContext。
+ * @returns 结构化诊断结果。
+ * @throws Error 未配置 DEEPSEEK_API_KEY、请求超时（45 秒）或失败、返回非 JSON 或格式不符时。
+ */
+export async function analyzeContentItem(item: ContentItem, importItems: ContentItem[], context: AnalyzeContext = {}): Promise<AnalyzeResult> {
   const apiKey = process.env.DEEPSEEK_API_KEY
   if (!apiKey) throw new Error('未配置 DEEPSEEK_API_KEY')
 
@@ -80,8 +119,9 @@ export async function analyzeContentItem(item: ContentItem, importItems: Content
       },
       body: JSON.stringify({
         model: 'deepseek-chat',
+        temperature: 0.2,
         response_format: { type: 'json_object' },
-        messages: [{ role: 'user', content: buildPrompt(item, importItems) }],
+        messages: [{ role: 'user', content: buildAnalyzePrompt(item, importItems, context) }],
       }),
       signal: controller.signal,
     })

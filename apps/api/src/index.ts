@@ -393,8 +393,15 @@ app.post(
 
     void (async () => {
       try {
-        const importItems = await getImportContentItems(importId);
-        const result = await analyzeContentItem(item, importItems);
+        const [importItems, growth, noteDetail] = await Promise.all([
+          getImportContentItems(importId),
+          getImportContentGrowth(importId),
+          getLatestNoteDetail(itemId),
+        ]);
+        const result = await analyzeContentItem(item, importItems, {
+          growth: growth ?? undefined,
+          noteDetail,
+        });
         await saveContentItemAnalysis(importId, itemId, {
           agentAnalysis: {
             summary: result.summary,
