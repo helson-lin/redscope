@@ -1,4 +1,4 @@
-import { studioCardsSchema, type StudioCard, type StudioCards, type StudioCardTheme, type StudioCover } from '@redscope/contracts'
+import { studioCardsSchema, studioPlaceholderPattern, type StudioCard, type StudioCards, type StudioCardTheme, type StudioCover } from '@redscope/contracts'
 
 // 封面与信息卡的模板渲染：固定 3:4 画布，文字由 AI 生成、用户可编辑，画面完全由模板决定。
 
@@ -253,11 +253,14 @@ export async function renderStudioCards(cards: StudioCards, theme: StudioCardThe
 /**
  * 列出封面与卡片文字中不符合导出要求的地方（编辑过程中允许暂时不合规）。
  * @param cards 当前编辑中的封面与卡片。
- * @returns 具体问题描述，例如「卡片 2 / 要点 3 超过 60 字符（当前 72）」；全部合规时返回空数组。不修改内容。
+ * @returns 具体问题描述，例如「卡片 2 / 要点 3 超过 60 字符（当前 72）」，以及未填写的【待补充】占位；全部合规时返回空数组。不修改内容。
  */
 export function studioCardsProblems(cards: StudioCards): string[] {
+  const texts = [cards.cover.title, cards.cover.subtitle, ...cards.cards.flatMap((card) => [card.heading, ...card.points])]
+  const placeholderCount = texts.reduce((sum, text) => sum + (text.match(studioPlaceholderPattern)?.length ?? 0), 0)
+  const placeholders = placeholderCount ? [`封面与卡片还有 ${placeholderCount} 处【待补充】需要填写真实信息`] : []
   const result = studioCardsSchema.safeParse(cards)
-  if (result.success) return []
+  if (result.success) return placeholders
   return result.error.issues.map((issue) => {
     const [section, index, field, pointIndex] = issue.path
     const label = section === 'cover'
@@ -269,5 +272,5 @@ export function studioCardsProblems(cards: StudioCards): string[] {
     if (issue.code === 'too_big') return `${label}超过 ${String(issue.maximum)} ${typeof value === 'string' ? `字符（当前 ${value.length}）` : '项'}`
     if (issue.code === 'too_small') return `${label}为空或数量不足`
     return `${label}格式不正确`
-  })
+  }).concat(placeholders)
 }

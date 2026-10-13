@@ -1,4 +1,4 @@
-import { studioDraftSchema, studioPublicationCopySchema, studioSourceKindLabels, type StudioCopy, type StudioDraft, type StudioSource } from '@redscope/contracts'
+import { studioDraftSchema, studioPlaceholderPattern, studioPublicationCopySchema, studioSourceKindLabels, type StudioCopy, type StudioDraft, type StudioSource } from '@redscope/contracts'
 import { renderStudioCards } from './studio-cards'
 import { fetchReferenceImage, referenceAuthor, watermarkReferenceImage } from './studio-reference-images'
 
@@ -7,12 +7,16 @@ export type ArchiveFile = { name: string; bytes: Uint8Array }
 /**
  * Describe publication field issues while keeping analysis and editable drafts intact.
  * @param copy Draft copy, including any current user edits.
- * @returns Specific title/body/topic problems; empty when publication limits pass.
+ * @returns Specific title/body/topic problems, including unfilled 【待补充：…】 placeholders; empty when publication limits pass.
  * @remarks Does not modify content, truncate text or validate unpublished analysis. No side effects.
  */
 export function studioPublicationProblems(copy: StudioCopy): string[] {
+  const placeholders = (['title', 'body'] as const).flatMap((key) => {
+    const count = copy[key].match(studioPlaceholderPattern)?.length ?? 0
+    return count ? [`${key === 'title' ? '标题' : '正文'}还有 ${count} 处【待补充】需要填写真实信息`] : []
+  })
   const result = studioPublicationCopySchema.safeParse(copy)
-  if (result.success) return []
+  if (result.success) return placeholders
   const labels: Record<string, string> = { title: '标题', body: '正文', tags: '话题' }
   return result.error.issues.map((issue) => {
     const label = issue.path.map((part) => typeof part === 'number' ? `第 ${part + 1} 项` : labels[String(part)] ?? String(part)).join(' / ')
@@ -20,17 +24,17 @@ export function studioPublicationProblems(copy: StudioCopy): string[] {
     if (issue.code === 'too_big') return `${label}超过 ${String(issue.maximum)} ${typeof value === 'string' ? `字符（当前 ${value.length}）` : '项'}`
     if (issue.code === 'too_small') return `${label}为空或数量不足`
     return `${label}格式不正确`
-  })
+  }).concat(placeholders)
 }
 
 /**
  * 生成发布文案末尾的来源署名。
  * @param source 草稿素材。
  * @returns X 推文为「来源：@作者」+ 链接；GitHub 为「来源：GitHub · 仓库」+ 链接；网页为「来源：标题或域名」+ 链接；
- * 标记为自己作品（ownWork）或没有链接的粘贴文本返回空字符串，不加署名。
+ * 标记为自己作品（ownWork），或没有来源链接（粘贴文本、选题）时返回空字符串，不加署名。
  */
 export function sourceAttribution(source: StudioSource): string {
-  if (source.ownWork || (source.kind === 'text' && !source.url)) return ''
+  if (source.ownWork || !source.url) return ''
   const author = referenceAuthor(source)
   const label = source.kind === 'x' ? (author ? `@${author}` : source.author)
     : source.kind === 'github' ? `GitHub · ${source.title || source.author}`

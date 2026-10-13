@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { studioDraftSchema, studioRequestSchema, studioSourceSchema } from '@redscope/contracts'
-import { maxSourceText, parseGithubUrl, readGithubSource, readTextSource, readWebSource } from './studio-sources.ts'
+import { maxSourceText, parseGithubUrl, readGithubSource, readTextSource, readTopicSource, readWebSource } from './studio-sources.ts'
 
 async function withFetch(responder: typeof fetch, run: () => Promise<void>, env: Record<string, string | undefined> = {}) {
   const originalFetch = globalThis.fetch
@@ -132,4 +132,15 @@ test('request and source schemas enforce per-kind rules and keep legacy drafts r
   assert.equal(studioSourceSchema.safeParse({ ...legacy, kind: 'web', url: '', id: 'web-1' }).success, false)
   assert.equal(studioSourceSchema.safeParse({ ...legacy, kind: 'text', url: '', id: 'text-1' }).success, true)
   assert.equal(studioSourceSchema.safeParse({ ...legacy, kind: 'github', url: 'https://github.com/a/b', id: 'a-b', images: ['https://pbs.twimg.com/media/a.jpg'] }).success, false)
+})
+
+test('readTopicSource turns a topic brief into a link-less source titled by the topic', () => {
+  const source = readTopicSource({ text: '选题：实测 3 款 AI 选题工具\n切入角度：同题对比' })
+  assert.deepEqual([source.kind, source.url, source.title, source.author, source.mode], ['topic', '', '实测 3 款 AI 选题工具', '选题库', 'manual'])
+  assert.match(source.id, /^topic-[0-9a-f]{16}$/)
+  assert.match(source.warnings.join(), /【待补充】/)
+  assert.throws(() => readTopicSource({ text: '  ' }), /选题说明/)
+  assert.equal(studioRequestSchema.safeParse({ kind: 'topic' }).success, false)
+  assert.equal(studioRequestSchema.safeParse({ kind: 'topic', text: '选题：A' }).success, true)
+  assert.equal(studioSourceSchema.safeParse({ ...source }).success, true)
 })

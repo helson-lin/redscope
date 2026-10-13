@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Topic } from '@redscope/contracts'
 import { createTopic, deleteTopic, fetchTopics, updateTopic } from './import-api.ts'
-import { countTopicsByStatus, filterTopics, studioDirectionMaxLength, topicStudioDirection } from './topics.ts'
+import { countTopicsByStatus, filterTopics, studioDirectionMaxLength, studioTextMaxLength, topicStudioBrief, topicStudioDirection } from './topics.ts'
 
 const id = '00000000-0000-4000-8000-000000000001'
 function topic(overrides: Partial<Topic> = {}): Topic {
@@ -69,4 +69,10 @@ test('topic API client surfaces server errors and rejects malformed payloads', a
   await withFetch(async () => Response.json({ data: [{ id: 'bad' }] }), async () => {
     await assert.rejects(fetchTopics())
   })
+})
+
+test('topicStudioBrief lists the filled topic fields with the title first and respects the length limit', () => {
+  assert.equal(topicStudioBrief({ title: 'A', angle: '', pillar: null, rationale: '', note: '' }), '选题：A')
+  assert.equal(topicStudioBrief({ title: 'A', angle: '对比', pillar: '测评', rationale: '收藏高', note: '用自己的项目' }), '选题：A\n内容支柱：测评\n切入角度：对比\n为什么值得做：收藏高\n备注：用自己的项目')
+  assert.equal(topicStudioBrief({ title: 'A', angle: '', pillar: null, rationale: '长'.repeat(20000), note: '' }).length, studioTextMaxLength)
 })

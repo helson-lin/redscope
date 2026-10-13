@@ -157,6 +157,29 @@ export async function readWebSource(value: string): Promise<StudioSource> {
 }
 
 /**
+ * 把选题说明整理成素材。选题只决定写什么，不提供事实；生成时由提示词要求模型用【待补充】占位。
+ * @param input.text 选题说明（标题、内容支柱、切入角度、理由等），必填。
+ * @returns kind 为 topic 的素材，标题取说明第一行（去掉「选题：」前缀），没有来源链接。
+ * @throws Error 选题说明为空时。
+ */
+export function readTopicSource(input: { text: string }): StudioSource {
+  const text = input.text.trim()
+  if (!text) throw new Error('请填写选题说明')
+  const title = text.split('\n')[0].replace(/^选题[：:]\s*/, '').slice(0, 300)
+  return studioSourceSchema.parse({
+    kind: 'topic',
+    url: '',
+    id: `topic-${shortHash(text)}`,
+    title,
+    author: '选题库',
+    text: text.slice(0, maxSourceText),
+    images: [],
+    mode: 'manual',
+    warnings: ['按选题生成的是草稿框架：需要真实信息的地方标成了【待补充】，填写完成后才能导出。'],
+  })
+}
+
+/**
  * 把手动粘贴的文本整理成素材。
  * @param input.text 素材正文（必填）。
  * @param input.url 可选的来源链接，只用于标注，不会被访问。

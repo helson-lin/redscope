@@ -39,6 +39,7 @@ test('buildCardsPrompt grounds cards in the edited note and honors own work and 
   const { system, user } = buildCardsPrompt(request, '账号画像：AI 内容生产工具')
   assert.match(system, /只能使用笔记正文中已有的信息/)
   assert.match(system, /不要补写正文没有的原因、动机/)
+  assert.match(system, /【待补充：…】」占位要原样保留/)
   assert.match(system, /可以用第一人称/)
   assert.match(user, /素材来源：GitHub\n笔记标题：FanBar 管风扇\n笔记正文：\n我做了 FanBar/)
   assert.match(user, /话题：Mac工具/)

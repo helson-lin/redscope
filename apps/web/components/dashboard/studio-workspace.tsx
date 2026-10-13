@@ -5,7 +5,7 @@ import { ArrowUpRight, CheckCircle2, Download, LayoutTemplate, Lightbulb, Link2,
 import { studioCardsSchema, studioCardThemeSchema, studioDraftSchema, studioSourceKindLabels, studioSourceKindSchema, type StudioCard, type StudioCards, type StudioDraft, type StudioSourceKind, type Topic } from '@redscope/contracts'
 import { fetchTopics, recordStudioDraft, updateTopic } from '../../lib/import-api'
 import { studioDraftRecordInput } from '../../lib/published'
-import { topicStudioDirection } from '../../lib/topics'
+import { topicStudioBrief, topicStudioDirection } from '../../lib/topics'
 import { cardThemes, renderStudioCards, studioCardsProblems } from '../../lib/studio-cards'
 import { buildPublicationBundle, publicationText, studioPublicationProblems } from '../../lib/studio-export'
 import { referenceAuthor, studioImageProxyUrl } from '../../lib/studio-reference-images'
@@ -19,6 +19,7 @@ const sourceFields: Record<StudioSourceKind, { label: string; placeholder: strin
   github: { label: 'GitHub 链接', placeholder: 'https://github.com/用户名/仓库名', hint: '读取仓库简介、README；链接到某个 Release 时同时读取更新说明。' },
   web: { label: '网页文章链接', placeholder: 'https://…', hint: '读取公开网页的正文文字。需要登录或由脚本渲染的页面可能读不到，可改用「粘贴文本」。' },
   text: { label: '来源链接', placeholder: '选填，仅用于标注来源', hint: '粘贴笔记、文档或草稿；AI 只依据这些文字创作。' },
+  topic: { label: '', placeholder: '', hint: 'AI 按选题写出草稿框架。需要具体事实、数据或经历的地方会标成【待补充】，填写后才能导出。' },
 }
 
 function download(bytes: Uint8Array, name: string) {
@@ -82,7 +83,8 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
       const found = topics.find((item) => item.id === topicId)
       if (cancelled) return
       if (!found) { setError('没有找到这个选题，可能已被删除'); return }
-      setTopic(found); setDirection(topicStudioDirection(found))
+      // 默认直接按选题创作；需要时仍可切换成推文、GitHub 等素材，创作方向里保留选题信息
+      setTopic(found); setDirection(topicStudioDirection(found)); setKind('topic'); setText(topicStudioBrief(found)); setUrl('')
       if (found.status === 'idea' || found.status === 'planned') {
         const saved = await updateTopic(found.id, { status: 'drafting' })
         if (!cancelled) setTopic(saved)
@@ -197,25 +199,26 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
         {topic.status !== 'published' && <button type="button" onClick={() => void markTopicPublished()} className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)]"><CheckCircle2 className="size-3.5" />标记为已发布</button>}
         <a href="/topics" className="text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)]">返回选题库</a>
       </span>
-      <p className="w-full text-xs text-[var(--text-faint)]">已把选题填入「创作方向」。请再提供一份素材（推文、GitHub、网页或粘贴文本），AI 只依据素材写作，不会凭选题编造内容。</p>
+      <p className="w-full text-xs text-[var(--text-faint)]">已按选题预填，可以直接生成草稿框架：需要真实信息的地方会标成【待补充】，填好才能导出。也可以换成推文、GitHub、网页等素材来写。</p>
     </div>}
     <div aria-live="polite">{notice && <p className="rounded-lg bg-[var(--status-good-tint)] px-4 py-3 text-sm text-[var(--status-good-text)]">{notice}</p>}</div>
     {error && <p role="alert" className="rounded-lg bg-[var(--status-critical-tint)] px-4 py-3 text-sm text-[var(--status-critical-text)]">{error}</p>}
     <div className="grid items-start gap-6 xl:grid-cols-[340px_minmax(0,1fr)]">
       <form onSubmit={generate} className="space-y-5 rounded-xl border border-[var(--border)] bg-[var(--card)] p-5">
         <div className="flex items-center gap-2 text-sm font-semibold"><Link2 className="size-4 text-[var(--brand-accent)]" />01 / 提供素材</div>
-        <div role="radiogroup" aria-label="素材类型" className="grid grid-cols-2 gap-1.5 rounded-lg bg-[var(--surface-inset)] p-1">
+        <div role="radiogroup" aria-label="素材类型" className="grid grid-cols-3 gap-1.5 rounded-lg bg-[var(--surface-inset)] p-1">
           {studioSourceKindSchema.options.map((option) => <button key={option} type="button" role="radio" aria-checked={kind === option} disabled={busy} onClick={() => { setKind(option); setError('') }} className={`rounded-md px-2 py-1.5 text-xs transition-colors ${kind === option ? 'bg-[var(--card)] font-medium text-[var(--foreground)] shadow-sm' : 'text-[var(--text-secondary)] hover:text-[var(--foreground)]'}`}>{studioSourceKindLabels[option]}</button>)}
         </div>
+        {kind === 'topic' && <label className="block space-y-2 text-sm font-medium">选题说明<textarea required rows={6} maxLength={12000} placeholder={'选题：…\n切入角度：…'} value={text} onChange={(event) => setText(event.target.value)} className={inputClass} disabled={busy} /><span className="block text-xs font-normal text-[var(--text-faint)]">{sourceFields.topic.hint}</span></label>}
         {kind === 'text' && <label className="block space-y-2 text-sm font-medium">素材正文<textarea required rows={8} maxLength={12000} placeholder="粘贴你的笔记、文档或草稿" value={text} onChange={(event) => setText(event.target.value)} className={inputClass} disabled={busy} /></label>}
-        <label className="block space-y-2 text-sm font-medium">{sourceFields[kind].label}{kind === 'text' && <span className="font-normal text-[var(--text-faint)]"> 选填</span>}<input required={kind !== 'text'} type="url" maxLength={500} placeholder={sourceFields[kind].placeholder} value={url} onChange={(event) => setUrl(event.target.value)} className={inputClass} disabled={busy} /><span className="block text-xs font-normal text-[var(--text-faint)]">{sourceFields[kind].hint}</span></label>
+        {kind !== 'topic' && <label className="block space-y-2 text-sm font-medium">{sourceFields[kind].label}{kind === 'text' && <span className="font-normal text-[var(--text-faint)]"> 选填</span>}<input required={kind !== 'text'} type="url" maxLength={500} placeholder={sourceFields[kind].placeholder} value={url} onChange={(event) => setUrl(event.target.value)} className={inputClass} disabled={busy} /><span className="block text-xs font-normal text-[var(--text-faint)]">{sourceFields[kind].hint}</span></label>}
         <label className="block space-y-2 text-sm font-medium">创作方向 <span className="font-normal text-[var(--text-faint)]">选填</span><textarea rows={3} maxLength={500} placeholder="例如：面向独立开发者，提炼可以立即行动的建议" value={direction} onChange={(event) => setDirection(event.target.value)} className={inputClass} disabled={busy} /></label>
         <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={ownWork} onChange={(event) => setOwnWork(event.target.checked)} disabled={busy} className="mt-0.5 accent-[var(--brand-accent)]" /><span>这是我自己的作品<span className="block text-xs text-[var(--text-faint)]">用第一人称写，导出时不加来源署名和原作者水印。</span></span></label>
         {kind === 'x' && <details className="rounded-lg bg-[var(--surface-subtle)] p-3"><summary className="cursor-pointer text-sm text-[var(--text-secondary)]">无法读取链接？手动补充素材</summary><div className="mt-4 space-y-4">
           <label className="block space-y-2 text-sm">推文原文<textarea rows={6} maxLength={12000} value={text} onChange={(event) => setText(event.target.value)} className={inputClass} disabled={busy} /><span className="block text-xs text-[var(--text-faint)]">填写原文后将直接使用这些素材，不再抓取链接。</span></label>
           <label className="block space-y-2 text-sm">原图链接<textarea rows={3} value={images} onChange={(event) => setImages(event.target.value)} placeholder="https://pbs.twimg.com/media/…" className={inputClass} disabled={busy} /><span className="block text-xs text-[var(--text-faint)]">最多 4 张，每行一个 X 原图地址。纯图片推文可以只补充原图。</span></label>
         </div></details>}
-        <button type="submit" disabled={busy || exporting || (kind === 'text' ? !text.trim() : !url.trim())} className={`${buttonClass} w-full bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]`}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}{busy ? '正在读取与创作…' : draft ? '重新生成草稿' : '生成小红书草稿'}</button>
+        <button type="submit" disabled={busy || exporting || (kind === 'text' || kind === 'topic' ? !text.trim() : !url.trim())} className={`${buttonClass} w-full bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]`}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}{busy ? '正在读取与创作…' : draft ? '重新生成草稿' : '生成小红书草稿'}</button>
         {busy && <button type="button" onClick={() => request.current?.abort()} className={`${buttonClass} w-full bg-[var(--surface-inset)]`}>取消生成</button>}
         <p className="text-xs leading-5 text-[var(--text-faint)]">重新生成会替换当前草稿。{kind === 'x' ? '纯图片推文将依据画面内容创作，无法读取图片时会提示失败。' : ''}草稿保存在此浏览器。</p>
       </form>

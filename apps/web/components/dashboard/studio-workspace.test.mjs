@@ -80,3 +80,10 @@ test('drafts with cards show editable text, templates, export toggle and blockin
 test('export footer explains that exported drafts are tracked after publishing', () => {
   assert.match(renderToStaticMarkup(createElement(StudioWorkspace, { initialDraft: draft })), /导出或复制文案时会记录到「发布追踪」/)
 })
+
+test('topic drafts select the topic kind with a brief instead of a link field', () => {
+  const html = renderToStaticMarkup(createElement(StudioWorkspace, { initialDraft: { ...draft, source: { ...draft.source, kind: 'topic', url: '', id: 'topic-1', title: '选题', author: '选题库', images: [] } } }))
+  assert.match(html, /aria-checked="true"[^>]*>选题</)
+  assert.match(html, /选题说明/); assert.match(html, /【待补充】/)
+  assert.doesNotMatch(html, /X 推文链接|来源链接/)
+})

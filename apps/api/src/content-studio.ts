@@ -5,7 +5,7 @@ import { studioCardsRequestSchema, studioImageUrlSchema, studioRequestSchema, st
 import { parseGeneratedStudioCopy } from './studio-copy.ts'
 import { completionFailure, readJson, studioTextModel } from './studio-model.ts'
 import { generateStudioCards } from './studio-cards.ts'
-import { parseGithubUrl, readGithubSource, readTextSource, readWebSource } from './studio-sources.ts'
+import { parseGithubUrl, readGithubSource, readTextSource, readTopicSource, readWebSource } from './studio-sources.ts'
 
 /**
  * Validate an X/Twitter post URL and return its canonical URL and numeric ID.
@@ -134,17 +134,18 @@ export function validateStudioRequestUrl(input: StudioRequest) {
 }
 
 /**
- * 按素材类型读取素材：X 推文、GitHub 仓库/Release、网页正文或手动粘贴的文本。
+ * 按素材类型读取素材：X 推文、GitHub 仓库/Release、网页正文、手动粘贴的文本或选题说明。
  * @param input 已校验的请求。
  * @returns 统一结构的素材。
  * @throws Error 各类型读取失败时，错误信息说明原因和替代做法。
- * @remarks X 与 GitHub 请求固定的官方域名；网页经由隔离沙箱读取；文本类型不发起请求。
+ * @remarks X 与 GitHub 请求固定的官方域名；网页经由隔离沙箱读取；文本与选题类型不发起请求。
  */
 export async function readStudioSource(input: StudioRequest): Promise<StudioSource> {
   switch (input.kind) {
     case 'github': return readGithubSource(input.url)
     case 'web': return readWebSource(input.url)
     case 'text': return readTextSource(input)
+    case 'topic': return readTopicSource(input)
     default: return readTweetSource(input)
   }
 }
@@ -159,6 +160,7 @@ const sourceGuidance: Record<StudioSourceKind, string> = {
   github: '素材是一个开源项目。讲清楚它解决什么问题、适合谁、怎么上手或有什么新变化；只写 README 和 Release 说明中出现的功能与数据，不夸大，不编造使用体验。仓库名、命令等专有名词保留原文。',
   web: '素材是一篇网页文章。提炼对读者有用的要点，区分原作者的观点与你的解读，不照搬原文段落。',
   text: '素材是用户粘贴的文本，可能是笔记、文档或草稿。在不添加新事实的前提下改写成适合小红书的表达。',
+  topic: '素材只是一个选题（标题、切入角度、理由），不是事实来源。围绕选题写出结构完整的笔记草稿：吸引人的开头、清晰的要点框架、互动结尾。可以写通用的思路、方法和观点；凡是需要具体事实、数据、产品功能、价格、操作步骤细节、案例或亲身经历的地方，一律不要编造，写成「【待补充：说明需要补充什么】」占位，由用户填写真实信息。标题中不要使用占位符。',
 }
 
 /**

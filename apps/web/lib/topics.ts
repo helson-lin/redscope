@@ -34,6 +34,23 @@ export function countTopicsByStatus(topics: Topic[]): Record<TopicStatus | 'acti
 /** 内容工坊「创作方向」输入框的长度上限。 */
 export const studioDirectionMaxLength = 500
 
+/** 内容工坊素材正文（选题说明）的长度上限。 */
+export const studioTextMaxLength = 12000
+
+/**
+ * 把选题转成内容工坊「选题」素材的说明文本。
+ * @param topic 选题。
+ * @returns 第一行为「选题：标题」，之后依次是已填写的内容支柱、切入角度、为什么值得做和备注；不超过 studioTextMaxLength。
+ */
+export function topicStudioBrief(topic: Pick<Topic, 'title' | 'angle' | 'pillar' | 'rationale' | 'note'>): string {
+  const lines = [`选题：${topic.title}`]
+  if (topic.pillar) lines.push(`内容支柱：${topic.pillar}`)
+  if (topic.angle) lines.push(`切入角度：${topic.angle}`)
+  if (topic.rationale) lines.push(`为什么值得做：${topic.rationale}`)
+  if (topic.note) lines.push(`备注：${topic.note}`)
+  return lines.join('\n').slice(0, studioTextMaxLength)
+}
+
 /**
  * 把选题转成内容工坊的「创作方向」文本。
  * @param topic 选题。

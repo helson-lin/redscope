@@ -166,3 +166,13 @@ test('bundle puts cover and cards before reference images and can leave them out
     }, async () => new Response(jpeg, { headers: { 'Content-Type': 'image/jpeg' } }))
   } finally { globalThis.document = originalDocument }
 })
+
+test('unfilled placeholders block publication and topic sources carry no attribution', () => {
+  const topicSource = { ...draft.source, kind: 'topic' as const, url: '', id: 'topic-1', title: '选题', author: '选题库' }
+  const withPlaceholders = { ...draft, source: topicSource, copy: { ...draft.copy, body: '开头【待补充：价格】，以及【待补充：上手步骤】' } }
+  assert.deepEqual(studioPublicationProblems(withPlaceholders.copy), ['正文还有 2 处【待补充】需要填写真实信息'])
+  assert.throws(() => publicationText(withPlaceholders), /待补充/)
+  assert.equal(sourceAttribution(topicSource), '')
+  assert.equal(publicationText({ ...withPlaceholders, copy: { ...withPlaceholders.copy, body: '已填好的正文' } }), '我的标题\n\n已填好的正文\n\n#开发')
+  assert.deepEqual(studioPublicationProblems({ ...draft.copy, title: '【待补充：标题】' }), ['标题还有 1 处【待补充】需要填写真实信息'])
+})

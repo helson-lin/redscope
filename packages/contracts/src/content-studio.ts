@@ -7,8 +7,9 @@ const imageUrl = z.string().max(8192).url().refine((value) => {
 
 export const studioImageUrlSchema = imageUrl
 
-// 素材来源：X 推文、GitHub 仓库/Release、公开网页文章、手动粘贴的文本。只有 X 推文支持原图。
-export const studioSourceKindSchema = z.enum(['x', 'github', 'web', 'text'])
+// 素材来源：X 推文、GitHub 仓库/Release、公开网页文章、手动粘贴的文本，以及选题库里的选题。只有 X 推文支持原图。
+// 选题不是事实来源：按选题生成时，需要具体事实的地方由模型写成【待补充：…】占位，填完才能导出。
+export const studioSourceKindSchema = z.enum(['x', 'github', 'web', 'text', 'topic'])
 export type StudioSourceKind = z.infer<typeof studioSourceKindSchema>
 
 export const studioSourceKindLabels: Record<StudioSourceKind, string> = {
@@ -16,11 +17,15 @@ export const studioSourceKindLabels: Record<StudioSourceKind, string> = {
   github: 'GitHub',
   web: '网页文章',
   text: '粘贴文本',
+  topic: '选题',
 }
+
+/** 按选题生成的草稿中，需要用户补充真实信息的占位符，例如「【待补充：价格】」。 */
+export const studioPlaceholderPattern = /【待补充[：:][^】]*】/g
 
 export const studioRequestSchema = z.object({
   kind: studioSourceKindSchema.default('x'),
-  // text 类型可以不填链接（仅作来源标注）；其余类型必填，格式由服务端按类型校验。
+  // text 与 topic 类型可以不填链接（仅作来源标注）；其余类型必填，格式由服务端按类型校验。
   url: z.string().trim().max(500).default(''),
   text: z.string().trim().max(12000).default(''),
   images: z.array(imageUrl).max(4).default([]),
@@ -28,8 +33,9 @@ export const studioRequestSchema = z.object({
   // 素材是账号主人自己的作品（自己的项目、文章、推文）：用第一人称写，导出时不加来源署名。
   ownWork: z.boolean().default(false),
 }).superRefine((request, context) => {
-  if (request.kind !== 'text' && !request.url) context.addIssue({ code: 'custom', message: '请填写素材链接', path: ['url'] })
+  if (request.kind !== 'text' && request.kind !== 'topic' && !request.url) context.addIssue({ code: 'custom', message: '请填写素材链接', path: ['url'] })
   if (request.kind === 'text' && !request.text) context.addIssue({ code: 'custom', message: '请粘贴素材正文', path: ['text'] })
+  if (request.kind === 'topic' && !request.text) context.addIssue({ code: 'custom', message: '请填写选题说明', path: ['text'] })
   if (request.kind !== 'x' && request.images.length) context.addIssue({ code: 'custom', message: '只有 X 推文支持原图', path: ['images'] })
 })
 
@@ -52,7 +58,7 @@ export const studioSourceSchema = z.object({
   if (!source.text && !source.images.length) context.addIssue({ code: 'custom', message: '素材需要包含正文或图片', path: ['text'] })
   if (source.kind === 'x' && (!tweetUrlPattern.test(source.url) || !/^\d{1,25}$/.test(source.id))) context.addIssue({ code: 'custom', message: 'X 推文链接格式不正确', path: ['url'] })
   if (source.kind !== 'x' && source.images.length) context.addIssue({ code: 'custom', message: '只有 X 推文支持原图', path: ['images'] })
-  if (source.kind !== 'text' && !source.url) context.addIssue({ code: 'custom', message: '缺少来源链接', path: ['url'] })
+  if (source.kind !== 'text' && source.kind !== 'topic' && !source.url) context.addIssue({ code: 'custom', message: '缺少来源链接', path: ['url'] })
 })
 
 /** @deprecated 使用 studioSourceSchema；保留旧名以兼容已有引用。 */

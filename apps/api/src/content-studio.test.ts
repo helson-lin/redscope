@@ -468,3 +468,18 @@ test('own-work sources switch to first person and keep the flag on the draft', a
     return completion(copy)
   }, { DEEPSEEK_API_KEY: 'test' })
 })
+
+test('topic sources generate a framework with placeholders instead of invented facts', async () => {
+  await mockProvider(async () => {
+    const result = await generateStudioDraft(studioRequestSchema.parse({ kind: 'topic', text: '选题：实测 3 款 AI 选题工具\n切入角度：同题对比' }))
+    assert.deepEqual([result.source.kind, result.source.url], ['topic', ''])
+  }, async (request, init) => {
+    assert.equal(String(request), 'https://api.deepseek.com/chat/completions')
+    const body = JSON.parse(String(init?.body))
+    assert.match(body.messages[0].content, /把提供的选题素材转成小红书图文草稿/)
+    assert.match(body.messages[0].content, /写成「【待补充：说明需要补充什么】」占位/)
+    assert.match(body.messages[1].content, /素材来源：选题\n来源作者（仅标注归属）：选题库\n来源标题：实测 3 款 AI 选题工具\n来源链接（仅标注归属，不作为创作主题）：无/)
+    return completion(copy)
+  }, { DEEPSEEK_API_KEY: 'test' })
+  assert.doesNotThrow(() => validateStudioRequestUrl(studioRequestSchema.parse({ kind: 'topic', text: '选题：A' })))
+})

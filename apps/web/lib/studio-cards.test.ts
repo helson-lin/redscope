@@ -106,3 +106,8 @@ test('studioCardsProblems names the exact card fields that block export', () => 
   assert.deepEqual(problems, ['封面标题超过 24 字符（当前 25）', '卡片 1 / 小标题为空或数量不足', '卡片 1 / 要点 1超过 60 字符（当前 61）', '卡片 2 / 要点为空或数量不足'])
   assert.deepEqual(studioCardsProblems({ ...cards, cards: [cards.cards[0]] }), ['卡片为空或数量不足'])
 })
+
+test('studioCardsProblems counts unfilled placeholders across cover and cards', () => {
+  const withPlaceholders: StudioCards = { cover: { title: '封面', subtitle: '【待补充：适用人群】' }, cards: [{ heading: 'A', points: ['价格【待补充：价格】'] }, { heading: 'B', points: ['ok'] }] }
+  assert.deepEqual(studioCardsProblems(withPlaceholders), ['封面与卡片还有 2 处【待补充】需要填写真实信息'])
+})
