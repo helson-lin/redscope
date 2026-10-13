@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { StudioWorkspace } from './studio-workspace.tsx'
 import StudioPage from '../../app/(dashboard)/studio/page.tsx'
 
-const draft = { source: { kind: 'x', title: '', ownWork: false, id: '123', url: 'https://x.com/example/status/123', author: 'example', text: '<script>bad</script>', images: ['https://pbs.twimg.com/media/example.jpg'], mode: 'public', warnings: ['仅分析单条'] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', copy: { summary: '摘要', imageAnalysis: [], title: '草稿标题', body: '草稿正文', tags: ['分享'], cards: [{ heading: '封面', body: '内容' }, { heading: '要点一', body: '内容一' }, { heading: '要点二', body: '内容二' }] } }
+const draft = { source: { kind: 'x', title: '', ownWork: false, id: '123', url: 'https://x.com/example/status/123', author: 'example', text: '<script>bad</script>', images: ['https://pbs.twimg.com/media/example.jpg'], mode: 'public', warnings: ['仅分析单条'] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', cards: null, cardTheme: 'paper', copy: { summary: '摘要', imageAnalysis: [], title: '草稿标题', body: '草稿正文', tags: ['分享'], cards: [{ heading: '封面', body: '内容' }, { heading: '要点一', body: '内容一' }, { heading: '要点二', body: '内容二' }] } }
 
 test('route renders safe empty workspace with required link and disabled generation', async () => {
   const html = renderToStaticMarkup(await StudioPage({ searchParams: Promise.resolve({}) }))
@@ -58,4 +58,21 @@ test('own-work drafts start with the own-work box checked and the watermark off'
   assert.match(html, /<input type="checkbox"[^>]*checked=""[^>]*\/><span>这是我自己的作品/)
   assert.doesNotMatch(html, /checked=""[^>]*\/>添加原作者水印/)
   assert.doesNotMatch(html, /来源 X · @example/)
+})
+
+test('drafts without cards offer to generate a cover and cards', () => {
+  const html = renderToStaticMarkup(createElement(StudioWorkspace, { initialDraft: draft }))
+  assert.match(html, /05 \/ 封面与卡片/); assert.match(html, /生成封面与卡片/)
+  assert.doesNotMatch(html, /导出时包含封面与卡片/)
+})
+
+test('drafts with cards show editable text, templates, export toggle and blocking problems', () => {
+  const cards = { cover: { title: '封面标题', subtitle: '副标题' }, cards: [{ heading: '第一张', points: ['要点甲', '要点乙'] }, { heading: '第二张', points: ['要点丙'] }] }
+  const html = renderToStaticMarkup(createElement(StudioWorkspace, { initialDraft: { ...draft, cards, cardTheme: 'mint' } }))
+  assert.match(html, /value="封面标题"/); assert.match(html, /value="第一张"/); assert.match(html, /要点甲\n要点乙/)
+  assert.match(html, /aria-checked="true"[^>]*>.*?薄荷/s); assert.match(html, /导出时包含封面与卡片/); assert.match(html, /按当前正文重新生成/)
+  assert.doesNotMatch(html, /删除卡片 1/)
+  const invalid = renderToStaticMarkup(createElement(StudioWorkspace, { initialDraft: { ...draft, cards: { ...cards, cover: { title: '题'.repeat(25), subtitle: '' } } } }))
+  assert.match(invalid, /封面标题超过 24 字符/)
+  assert.match(invalid, /disabled=""[^>]*>.*?导出发布包 ZIP/s)
 })

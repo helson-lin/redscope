@@ -80,11 +80,40 @@ export const studioPublicationCopySchema = studioCopySchema.pick({
   title: true, body: true, tags: true,
 })
 
+// 封面与信息卡：模型只写文字，画面由前端模板渲染成 3:4 图片，导出时排在参考图之前。
+export const studioCoverSchema = z.object({
+  title: z.string().trim().min(1).max(24),
+  subtitle: z.string().trim().max(40).default(''),
+})
+
+export const studioCardSchema = z.object({
+  heading: z.string().trim().min(1).max(16),
+  points: z.array(z.string().trim().min(1).max(60)).min(1).max(5),
+})
+
+export const studioCardsSchema = z.object({
+  cover: studioCoverSchema,
+  cards: z.array(studioCardSchema).min(2).max(6),
+})
+
+export const studioCardThemeSchema = z.enum(['paper', 'ink', 'mint'])
+
+export const studioCardsRequestSchema = z.object({
+  kind: studioSourceKindSchema.default('x'),
+  title: z.string().trim().min(1).max(200),
+  body: z.string().trim().min(1).max(8000),
+  tags: z.array(z.string().trim().min(1).max(100)).max(20).default([]),
+  ownWork: z.boolean().default(false),
+})
+
 export const studioDraftSchema = z.object({
   source: studioSourceSchema,
   copy: studioDraftCopySchema,
   imageMode: z.enum(['vision', 'text-only']),
   generatedAt: z.string().datetime(),
+  // 旧草稿没有这两个字段，默认无卡片、使用 paper 模板
+  cards: studioCardsSchema.nullable().default(null),
+  cardTheme: studioCardThemeSchema.default('paper'),
 })
 
 export type StudioRequest = z.infer<typeof studioRequestSchema>
@@ -93,3 +122,8 @@ export type StudioSource = z.infer<typeof studioSourceSchema>
 export type TweetSource = StudioSource
 export type StudioCopy = z.infer<typeof studioCopySchema>
 export type StudioDraft = z.infer<typeof studioDraftSchema>
+export type StudioCover = z.infer<typeof studioCoverSchema>
+export type StudioCard = z.infer<typeof studioCardSchema>
+export type StudioCards = z.infer<typeof studioCardsSchema>
+export type StudioCardTheme = z.infer<typeof studioCardThemeSchema>
+export type StudioCardsRequest = z.infer<typeof studioCardsRequestSchema>

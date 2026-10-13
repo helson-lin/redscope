@@ -1,10 +1,11 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, CheckCircle2, Download, Lightbulb, Link2, Loader2, Sparkles } from 'lucide-react'
-import { studioDraftSchema, studioSourceKindLabels, studioSourceKindSchema, type StudioDraft, type StudioSourceKind, type Topic } from '@redscope/contracts'
+import { ArrowUpRight, CheckCircle2, Download, LayoutTemplate, Lightbulb, Link2, Loader2, Plus, Sparkles, Trash2 } from 'lucide-react'
+import { studioCardsSchema, studioCardThemeSchema, studioDraftSchema, studioSourceKindLabels, studioSourceKindSchema, type StudioCard, type StudioCards, type StudioDraft, type StudioSourceKind, type Topic } from '@redscope/contracts'
 import { fetchTopics, updateTopic } from '../../lib/import-api'
 import { topicStudioDirection } from '../../lib/topics'
+import { cardThemes, renderStudioCards, studioCardsProblems } from '../../lib/studio-cards'
 import { buildPublicationBundle, publicationText, studioPublicationProblems } from '../../lib/studio-export'
 import { referenceAuthor, studioImageProxyUrl } from '../../lib/studio-reference-images'
 
@@ -49,6 +50,12 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
   const [busy, setBusy] = useState(false); const [exporting, setExporting] = useState(false)
   const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [restored, setRestored] = useState(false)
   const [topic, setTopic] = useState<Topic | null>(null)
+  const [cardsBusy, setCardsBusy] = useState(false); const [includeCards, setIncludeCards] = useState(true)
+  const [previews, setPreviews] = useState<string[]>([]); const [previewError, setPreviewError] = useState('')
+  const cards = draft?.cards ?? null
+  const cardProblems = cards && includeCards ? studioCardsProblems(cards) : []
+  // 导出与复制文案时，不导出卡片就不让卡片的编辑中状态影响文案校验
+  const exportDraft = draft && (includeCards ? draft : { ...draft, cards: null })
   const request = useRef<AbortController | null>(null)
   const publicationProblems = draft ? studioPublicationProblems(draft.copy) : []
   const authorInvalid = Boolean(selectedImages.length && addWatermark && !/^@?[A-Za-z0-9_]{1,50}$/.test(author.trim()))
@@ -83,6 +90,42 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
     return () => { cancelled = true }
   }, [topicId])
 
+  useEffect(() => {
+    if (!cards) { setPreviews([]); return }
+    let cancelled = false; let urls: string[] = []
+    // 预览只渲染非空要点；导出前仍按完整规则校验
+    const renderable: StudioCards = { ...cards, cards: cards.cards.map((card) => ({ ...card, points: card.points.filter((point) => point.trim()) })) }
+    const timer = setTimeout(() => {
+      renderStudioCards(renderable, draft?.cardTheme ?? 'paper').then((images) => {
+        if (cancelled) return
+        urls = images.map((image) => URL.createObjectURL(image)); setPreviews(urls); setPreviewError('')
+      }).catch((cause) => { if (!cancelled) setPreviewError(cause instanceof Error ? cause.message : '预览生成失败') })
+    }, 300)
+    return () => { cancelled = true; clearTimeout(timer); urls.forEach((url) => URL.revokeObjectURL(url)) }
+  }, [cards, draft?.cardTheme])
+
+  async function generateCards() {
+    if (!draft) return
+    setError(''); setNotice(''); setCardsBusy(true)
+    try {
+      const response = await fetch('/api/studio/cards', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: draft.source.kind, title: draft.copy.title, body: draft.copy.body, tags: draft.copy.tags, ownWork: draft.source.ownWork }) })
+      const body = await response.json()
+      if (!response.ok) throw new Error(body.error || '卡片生成失败')
+      const generated = studioCardsSchema.parse(body.data)
+      setDraft((current) => current ? { ...current, cards: generated } : current); setIncludeCards(true)
+      setNotice('封面与卡片已生成，可以修改文字、切换模板后导出')
+    } catch (cause) { setError(cause instanceof Error ? cause.message : '卡片生成失败') }
+    finally { setCardsBusy(false) }
+  }
+
+  function updateCards(update: (current: StudioCards) => StudioCards) {
+    setDraft((current) => current?.cards ? { ...current, cards: update(current.cards) } : current)
+  }
+
+  function updateCard(index: number, patch: Partial<StudioCard>) {
+    updateCards((current) => ({ ...current, cards: current.cards.map((card, i) => i === index ? { ...card, ...patch } : card) }))
+  }
+
   async function markTopicPublished() {
     if (!topic) return
     try { setTopic(await updateTopic(topic.id, { status: 'published' })); setNotice(`选题「${topic.title}」已标记为已发布`) }
@@ -114,14 +157,14 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
   async function exportBundle() {
     if (!draft) return
     setError(''); setNotice(''); setExporting(true)
-    try { download(await buildPublicationBundle(draft, { images: selectedImages, watermark: addWatermark, author }), `redscope-${draft.source.id}.zip`); setNotice('发布包已导出，解压后按需上传参考图并复制文案') }
+    try { download(await buildPublicationBundle(exportDraft ?? draft, { images: selectedImages, watermark: addWatermark, author, includeCards }), `redscope-${draft.source.id}.zip`); setNotice(cards && includeCards ? '发布包已导出，按编号依次上传封面、卡片和参考图并复制文案' : '发布包已导出，解压后按需上传参考图并复制文案') }
     catch (cause) { setError(cause instanceof Error ? cause.message : '导出失败') }
     finally { setExporting(false) }
   }
 
   async function copyText() {
     if (!draft) return
-    try { if (!navigator.clipboard) throw new Error('浏览器暂不支持复制，请导出文案或手动复制'); await navigator.clipboard.writeText(publicationText(draft)); setNotice('文案已复制'); setError('') }
+    try { if (!navigator.clipboard) throw new Error('浏览器暂不支持复制，请导出文案或手动复制'); await navigator.clipboard.writeText(publicationText({ ...draft, cards: null })); setNotice('文案已复制'); setError('') }
     catch (cause) { setError(cause instanceof Error ? cause.message : '无法访问剪贴板，请从编辑区手动复制') }
   }
 
@@ -202,8 +245,35 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
             <p className="text-xs leading-5 text-[var(--text-faint)]">可按需选择原图。水印预览为位置示意，导出时保留原图尺寸并添加「来源 X · @原作者」；关闭水印则保留原图文件。水印处理不调用 AI。</p>
           </> : <p className="text-sm text-[var(--text-secondary)]">{draft.source.kind === 'x' ? '原推文没有静态图片，可仅导出文案。' : '这类素材不带配图，可仅导出文案，发布时自行配图。'}</p>}
         </section>
+        <section className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--card)] p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="flex items-center gap-2 text-sm font-semibold"><LayoutTemplate className="size-4 text-[var(--brand-accent)]" />05 / 封面与卡片</h2>
+            <button type="button" onClick={() => void generateCards()} disabled={busy || exporting || cardsBusy || publicationProblems.length > 0} className={`${buttonClass} border border-[var(--border)] py-2 hover:bg-[var(--surface-subtle)]`}>{cardsBusy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}{cardsBusy ? '正在整理…' : cards ? '按当前正文重新生成' : '生成封面与卡片'}</button>
+          </div>
+          {!cards ? <p className="text-sm leading-6 text-[var(--text-secondary)]">按编辑后的正文整理出封面标题和 3-5 张要点卡片，再用模板渲染成 3:4 图片。AI 只整理正文里已有的信息，文字都可以修改。</p> : <>
+            <div role="radiogroup" aria-label="卡片模板" className="flex flex-wrap gap-2">
+              {studioCardThemeSchema.options.map((theme) => <button key={theme} type="button" role="radio" aria-checked={draft.cardTheme === theme} onClick={() => setDraft({ ...draft, cardTheme: theme })} className={`flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs ${draft.cardTheme === theme ? 'border-[var(--brand-accent)] text-[var(--foreground)]' : 'border-[var(--border)] text-[var(--text-secondary)] hover:bg-[var(--surface-subtle)]'}`}><span className="size-3.5 rounded-full border border-black/10" style={{ background: `linear-gradient(135deg, ${cardThemes[theme].background} 50%, ${cardThemes[theme].accent} 50%)` }} />{cardThemes[theme].label}</button>)}
+            </div>
+            {previews.length > 0 && <div className="flex gap-3 overflow-x-auto pb-1">{previews.map((url, index) => <img key={url} src={url} alt={index === 0 ? '封面预览' : `卡片 ${index} 预览`} className="aspect-[3/4] w-36 shrink-0 rounded-lg border border-[var(--border)] object-cover" />)}</div>}
+            {previewError && <p role="alert" className="text-xs text-[var(--status-critical-text)]">{previewError}</p>}
+            {cardProblems.length > 0 && <div role="status" className="rounded-lg bg-[var(--status-warn-tint)] p-3 text-sm text-[var(--status-warn-text)]"><p>导出前请调整：</p><ul className="mt-2 list-inside list-disc space-y-1">{cardProblems.map((problem) => <li key={problem}>{problem}</li>)}</ul></div>}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block space-y-2 text-sm">封面标题 <span className="text-xs text-[var(--text-faint)]">{cards.cover.title.length}/24</span><input value={cards.cover.title} onChange={(event) => updateCards((current) => ({ ...current, cover: { ...current.cover, title: event.target.value } }))} className={inputClass} disabled={exporting} /></label>
+              <label className="block space-y-2 text-sm">封面副标题 <span className="text-xs text-[var(--text-faint)]">选填 · {cards.cover.subtitle.length}/40</span><input value={cards.cover.subtitle} onChange={(event) => updateCards((current) => ({ ...current, cover: { ...current.cover, subtitle: event.target.value } }))} className={inputClass} disabled={exporting} /></label>
+            </div>
+            <ol className="space-y-3">{cards.cards.map((card, index) => <li key={index} className="space-y-2 rounded-lg bg-[var(--surface-subtle)] p-3">
+              <div className="flex items-center gap-2"><span className="text-xs text-[var(--brand-accent)]">卡片 {index + 1}</span><input aria-label={`卡片 ${index + 1} 小标题`} value={card.heading} onChange={(event) => updateCard(index, { heading: event.target.value })} className={`${inputClass} py-1.5`} disabled={exporting} />
+                {cards.cards.length > 2 && <button type="button" aria-label={`删除卡片 ${index + 1}`} onClick={() => updateCards((current) => ({ ...current, cards: current.cards.filter((_, i) => i !== index) }))} disabled={exporting} className="rounded-lg p-2 text-[var(--text-faint)] hover:bg-[var(--surface-inset)] hover:text-[var(--status-critical-text)]"><Trash2 className="size-3.5" /></button>}</div>
+              <textarea aria-label={`卡片 ${index + 1} 要点`} rows={Math.max(2, card.points.length)} value={card.points.join('\n')} onChange={(event) => updateCard(index, { points: event.target.value.split('\n') })} className={`${inputClass} leading-6`} disabled={exporting} />
+            </li>)}</ol>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {cards.cards.length < 6 ? <button type="button" onClick={() => updateCards((current) => ({ ...current, cards: [...current.cards, { heading: '新卡片', points: ['要点'] }] }))} disabled={exporting} className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)]"><Plus className="size-3.5" />添加卡片</button> : <span />}
+              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includeCards} onChange={(event) => setIncludeCards(event.target.checked)} disabled={exporting} className="accent-[var(--brand-accent)]" />导出时包含封面与卡片</label>
+            </div>
+            <p className="text-xs leading-5 text-[var(--text-faint)]">每行一条要点，每张卡片 1-5 条。修改正文后可以重新生成，会覆盖当前卡片文字。</p>
+          </>}
+        </section>
         <footer className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5"><div className="flex flex-wrap gap-3">
-          <button type="button" onClick={exportBundle} disabled={busy || exporting || publicationProblems.length > 0 || authorInvalid} className={`${buttonClass} bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]`}>{exporting ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{exporting ? '正在导出…' : '导出发布包 ZIP'}</button>
+          <button type="button" onClick={exportBundle} disabled={busy || exporting || publicationProblems.length > 0 || authorInvalid || cardProblems.length > 0} className={`${buttonClass} bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]`}>{exporting ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{exporting ? '正在导出…' : '导出发布包 ZIP'}</button>
           <button type="button" onClick={copyText} disabled={busy || exporting || publicationProblems.length > 0} className={`${buttonClass} border border-[var(--border)] hover:bg-[var(--surface-subtle)]`}>复制文案</button>
           <a href="https://creator.xiaohongshu.com/publish/publish" target="_blank" rel="noreferrer" className={`${buttonClass} border border-[var(--border)] hover:bg-[var(--surface-subtle)]`}>前往小红书发布 <ArrowUpRight className="size-4" /></a>
           <button type="button" onClick={reset} disabled={busy || exporting} className={`${buttonClass} text-[var(--muted-foreground)] hover:bg-[var(--surface-subtle)]`}>清除草稿</button>

@@ -1,4 +1,5 @@
 import { studioDraftSchema, studioPublicationCopySchema, studioSourceKindLabels, type StudioCopy, type StudioDraft, type StudioSource } from '@redscope/contracts'
+import { renderStudioCards } from './studio-cards'
 import { fetchReferenceImage, referenceAuthor, watermarkReferenceImage } from './studio-reference-images'
 
 export type ArchiveFile = { name: string; bytes: Uint8Array }
@@ -104,6 +105,8 @@ export type PublicationBundleOptions = {
   images?: string[]
   watermark?: boolean
   author?: string
+  /** 草稿有封面与卡片时是否导出它们，默认 true。 */
+  includeCards?: boolean
 }
 
 /**
@@ -111,7 +114,8 @@ export type PublicationBundleOptions = {
  * @param draft Validated source and editable copy.
  * @param options Optional subset of source images, watermark toggle (default true)
  * and original-author handle (defaults to the fetched author or source URL).
- * @returns ZIP with text, editable JSON, source notes and numbered reference images.
+ * @returns ZIP with text, editable JSON, source notes, then numbered cover and card PNGs (when the draft
+ * has cards and includeCards is not false), followed by numbered reference images.
  * @throws Error for invalid publication fields, foreign image selections, download or
  * watermark failures. No images are exported when options.images is an empty array.
  * @remarks Downloads only source images through the authenticated proxy. Watermarks
@@ -130,11 +134,15 @@ export async function buildPublicationBundle(draft: StudioDraft, options: Public
     { name: '草稿.json', bytes: encode(JSON.stringify(draft, null, 2)) },
     { name: '来源与说明.txt', bytes: encode(`素材类型：${studioSourceKindLabels[draft.source.kind]}\n来源：${draft.source.url || '手动提供'}\n作者：${draft.source.author}${draft.source.title ? `\n标题：${draft.source.title}` : ''}${draft.source.ownWork ? '\n自己的作品：是（文案不加来源署名）' : ''}\n原文：${draft.source.text}\n\n${draft.source.warnings.join('\n')}\n图片分析：${draft.imageMode === 'vision' ? '视觉模型已分析原图' : '未分析原图，仅依据正文'}\n参考图数量：${images.length}\n水印：${watermark && images.length ? `来源 X · @${author.trim().replace(/^@/, '')}` : '未添加'}\n\n原图链接：\n${images.join('\n')}\n\n发布方式：按需上传参考图，复制文案，在创作者中心确认发布。`) },
   ]
+  const cardImages = draft.cards && options.includeCards !== false ? await renderStudioCards(draft.cards, draft.cardTheme) : []
+  for (const [index, image] of cardImages.entries()) {
+    files.push({ name: `${String(index + 1).padStart(2, '0')}-${index === 0 ? '封面' : `卡片${index}`}.png`, bytes: new Uint8Array(await image.arrayBuffer()) })
+  }
   for (const [index, url] of images.entries()) {
     const image = await fetchReferenceImage(url)
     const bytes = watermark ? await watermarkReferenceImage(image, author) : new Uint8Array(await image.arrayBuffer())
     const extension = watermark ? 'png' : ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp' }[image.type] ?? 'png')
-    files.push({ name: `${String(index + 1).padStart(2, '0')}-参考图.${extension}`, bytes })
+    files.push({ name: `${String(cardImages.length + index + 1).padStart(2, '0')}-参考图.${extension}`, bytes })
   }
   return createStudioZip(files)
 }
