@@ -35,11 +35,22 @@ const summaryMetricMap: Record<string, MetricKey> = {
   新增关注: 'newFollowers',
   取消关注: 'unfollows',
   主页访客: 'profileVisitors',
+  总发布: 'totalPosts',
+  发布视频: 'videoPosts',
+  发布图文: 'imagePosts',
 }
 
-const requiredTrendSheets = ['曝光趋势', '观看趋势', '封面点击率趋势', '平均观看时长趋势', '观看总时长趋势', '视频完播率趋势']
+const accountSummarySheets = ['账号总体观看数据', '账号总体互动数据', '账号总体涨粉数据', '账号总体发布数据']
 
 const trendSheetMap: Record<string, { key: TrendKey; label: string }> = {
+  总发布趋势: { key: 'totalPosts', label: '总发布趋势' },
+  发布视频趋势: { key: 'videoPosts', label: '发布视频趋势' },
+  发布图文趋势: { key: 'imagePosts', label: '发布图文趋势' },
+  净涨粉趋势: { key: 'netFollowers', label: '净涨粉趋势' },
+  点赞趋势: { key: 'likes', label: '点赞趋势' },
+  评论趋势: { key: 'comments', label: '评论趋势' },
+  收藏趋势: { key: 'favorites', label: '收藏趋势' },
+  分享趋势: { key: 'shares', label: '分享趋势' },
   曝光趋势: { key: 'impressions', label: '曝光趋势' },
   观看趋势: { key: 'views', label: '观看趋势' },
   封面点击率趋势: { key: 'coverClickRate', label: '封面点击率趋势' },
@@ -122,12 +133,19 @@ function excelSerialToIso(serial: number): string | null {
   return `${decoded.y}-${String(decoded.m).padStart(2, '0')}-${String(decoded.d).padStart(2, '0')}`
 }
 
+/**
+ * Read an Excel date or calendar-date cell without shifting its day across time zones.
+ * @param value Excel serial, local calendar Date, or date text.
+ * @returns YYYY-MM-DD, or null for an unreadable value; no side effects.
+ */
 export function parseDateValue(value: unknown): string | null {
   if (typeof value === 'number') return excelSerialToIso(value)
-  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString().slice(0, 10)
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`
+  }
   if (typeof value !== 'string') return null
 
-  const chineseDate = value.trim().match(/^(\d{4})年(\d{1,2})月(\d{1,2})日$/)
+  const chineseDate = value.trim().match(/^(\d{4})(?:年|[-/])(\d{1,2})(?:月|[-/])(\d{1,2})日?$/)
   if (chineseDate) {
     return `${chineseDate[1]}-${chineseDate[2].padStart(2, '0')}-${chineseDate[3].padStart(2, '0')}`
   }
@@ -190,6 +208,12 @@ function readWorkbook(fileName: string, buffer: ArrayBuffer) {
   return XLSX.read(buffer, { type: 'array', cellDates: true })
 }
 
+/**
+ * Parse creator account, note list, note detail, or generic workbook data.
+ * @param file Original bytes and file metadata; report detection uses sheet structure.
+ * @returns Normalized metrics, dated trends, sheets, and validation warnings.
+ * @throws If XLSX cannot read the supplied bytes. Does not persist data.
+ */
 export async function parseXhsWorkbook(file: WorkbookInput): Promise<XhsImportResult> {
   const workbook = readWorkbook(file.fileName, file.bytes)
   const metrics: Partial<Record<MetricKey, number>> = {}
@@ -275,7 +299,7 @@ export async function parseXhsWorkbook(file: WorkbookInput): Promise<XhsImportRe
         })
         validRows += 1
       }
-    } else if (sheetName === '账号总体观看数据') {
+    } else if (accountSummarySheets.includes(sheetName)) {
       recognizedAs = '账号指标总览'
       rows.forEach((row) => {
         const metricName = String(row[0] ?? '').trim()
@@ -352,15 +376,16 @@ export async function parseXhsWorkbook(file: WorkbookInput): Promise<XhsImportRe
     sheets.push({ name: sheetName, headers, rows, recognizedAs, validRows, issueRows })
   }
 
-  const expectedSheets = ['账号总体观看数据', ...requiredTrendSheets]
-  const isXhs30DayExport = expectedSheets.every((name) => workbook.SheetNames.includes(name))
+  const isXhs30DayExport = sheets.some((sheet) => accountSummarySheets.includes(sheet.name)
+    && sheet.headers[0]?.trim() === '指标' && sheet.headers[1]?.trim() === '数值')
+    && (Object.keys(metrics).length > 0 || Object.values(trends).some((points) => points?.length))
   // 用工作表名判定，不用文件名——文件名只是用户导出时保存的标题，不可靠。
   // 有「基础数据总览」且至少有一张「（天）」或「（小时）」结尾的表即可判定。
   const isNoteDetailExport = workbook.SheetNames.includes('基础数据总览')
     && workbook.SheetNames.some((name) => /（(天|小时)）$/.test(name))
 
   if (!isXhs30DayExport && !recognizedContentSheet && !isNoteDetailExport) {
-    warnings.push('未识别为标准「近30日观看数据」模板，将按通用表格保留。')
+    warnings.push('未识别为小红书账号或笔记数据模板，将按通用表格保留。')
   }
   if (recognizedContentSheet && hasExportLimitNotice) warnings.push('源文件仅包含当前排序下最多前 1000 条笔记。')
   const issueCount = sheets.reduce((sum, sheet) => sum + sheet.issueRows, 0)

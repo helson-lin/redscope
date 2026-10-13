@@ -1,16 +1,19 @@
+import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { Pool, type PoolClient } from 'pg'
 import { buildContentItemId, contentGrowthWindows } from '@redscope/contracts'
+import { mergeAccountImports } from './account-imports.ts'
 import { buildContentItemGrowth, type GrowthSnapshot } from './content-growth.ts'
-import type { AppSettings, AppSettingsUpdate, ContentItem, ContentItemGrowth, ContentItemSnapshot, ContentItemUpdate, ImportSummary, MetricKey, NoteDetailSeriesMetricKey, NoteDetailSummary, StoredFile, XhsImportResult, XhsSyncFileResult, XhsSyncRun } from '@redscope/contracts'
+import type { AccountProfile, AccountProfileUpdate, Topic, TopicCreate, TopicStatus, TopicUpdate, AppSettings, AppSettingsUpdate, ContentItem, ContentItemGrowth, ContentItemSnapshot, ContentItemUpdate, ImportSummary, MetricKey, NoteDetailSeriesMetricKey, NoteDetailSummary, StoredFile, XhsImportResult, XhsSyncFileResult, XhsSyncRun } from '@redscope/contracts'
 
 const connectionString = process.env.DATABASE_URL ?? 'postgres://redscope:redscope@localhost:5432/redscope'
 
 export const pool = new Pool({ connectionString, max: 10 })
 
+/** Apply idempotent schema migrations; takes no parameters, returns void, and throws on file or SQL errors. */
 export async function migrate() {
-  for (const name of ['001_init.sql', '002_object_storage.sql', '003_content_items.sql', '004_content_item_editing.sql', '005_content_items_source_item_id_index.sql', '006_content_items_tags.sql', '007_content_item_tags_table.sql', '008_content_items_agent_error.sql', '009_content_item_profiles.sql', '010_note_detail.sql', '011_xhs_sync.sql', '012_account_overview_metrics.sql', '013_app_settings.sql', '014_app_settings_theme.sql']) {
+  for (const name of ['001_init.sql', '002_object_storage.sql', '003_content_items.sql', '004_content_item_editing.sql', '005_content_items_source_item_id_index.sql', '006_content_items_tags.sql', '007_content_item_tags_table.sql', '008_content_items_agent_error.sql', '009_content_item_profiles.sql', '010_note_detail.sql', '011_xhs_sync.sql', '012_account_overview_metrics.sql', '013_app_settings.sql', '014_app_settings_theme.sql', '015_account_publish_metrics.sql', '016_account_profile.sql', '017_topics.sql']) {
     const migrationUrl = new URL(`../migrations/${name}`, import.meta.url)
     const sql = await readFile(fileURLToPath(migrationUrl), 'utf8')
     await pool.query(sql)
@@ -34,6 +37,12 @@ async function transaction<T>(callback: (client: PoolClient) => Promise<T>) {
 
 export type ImportOrigin = 'manual' | 'xhs-sync'
 
+/**
+ * Persist or replace a normalized import and its metrics in one transaction.
+ * @param data Parsed report, including optional stored-file metadata.
+ * @param meta Import origin and content hash for deduplication.
+ * @returns Resolves after commit; database errors throw and roll back all writes.
+ */
 export async function saveImport(data: XhsImportResult, meta: { origin: ImportOrigin; contentSha256: string }) {
   await transaction(async (client) => {
     await client.query(
@@ -63,9 +72,9 @@ export async function saveImport(data: XhsImportResult, meta: { origin: ImportOr
     await client.query(
       `INSERT INTO import_metrics (
          import_id, impressions, views, cover_click_rate, average_watch_seconds, total_watch_seconds, completion_rate,
-         likes, comments, favorites, shares, net_followers, new_followers, unfollows, profile_visitors
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-      [data.id, data.metrics.impressions ?? null, data.metrics.views ?? null, data.metrics.coverClickRate ?? null, data.metrics.averageWatchSeconds ?? null, data.metrics.totalWatchSeconds ?? null, data.metrics.completionRate ?? null, data.metrics.likes ?? null, data.metrics.comments ?? null, data.metrics.favorites ?? null, data.metrics.shares ?? null, data.metrics.netFollowers ?? null, data.metrics.newFollowers ?? null, data.metrics.unfollows ?? null, data.metrics.profileVisitors ?? null],
+         likes, comments, favorites, shares, net_followers, new_followers, unfollows, profile_visitors, total_posts, video_posts, image_posts
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+      [data.id, data.metrics.impressions ?? null, data.metrics.views ?? null, data.metrics.coverClickRate ?? null, data.metrics.averageWatchSeconds ?? null, data.metrics.totalWatchSeconds ?? null, data.metrics.completionRate ?? null, data.metrics.likes ?? null, data.metrics.comments ?? null, data.metrics.favorites ?? null, data.metrics.shares ?? null, data.metrics.netFollowers ?? null, data.metrics.newFollowers ?? null, data.metrics.unfollows ?? null, data.metrics.profileVisitors ?? null, data.metrics.totalPosts ?? null, data.metrics.videoPosts ?? null, data.metrics.imagePosts ?? null],
     )
 
     await client.query('DELETE FROM import_trend_points WHERE import_id = $1', [data.id])
@@ -108,7 +117,7 @@ export async function saveImport(data: XhsImportResult, meta: { origin: ImportOr
           import_id, source_item_id, impressions, views, cover_click_rate, average_watch_seconds,
           completion_rate, exit_rate_2s, followers_gained, impressions_fan_share, views_fan_share,
           cover_click_rate_fan_share, average_watch_seconds_fan_share, completion_rate_fan_share, exit_rate_2s_fan_share
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
         [
           data.id, data.noteDetail.sourceItemId,
           m.impressions ?? null, m.views ?? null, m.coverClickRate ?? null, m.averageWatchSeconds ?? null,
@@ -258,7 +267,7 @@ export async function getLatestNoteDetail(sourceItemId: string): Promise<NoteDet
 
 function isoDate(value: Date | string | null) {
   if (!value) return null
-  if (value instanceof Date) return value.toISOString().slice(0, 10)
+  if (value instanceof Date) return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`
   return String(value).slice(0, 10)
 }
 
@@ -413,13 +422,34 @@ export async function markContentItemAnalysisFailed(importId: string, itemId: st
   )
 }
 
+/**
+ * Read the latest import, combining complementary account reports for its date range.
+ * @param source Optional report source; omitted reads the latest individual import.
+ * @returns Latest normalized snapshot, or null when no matching import exists.
+ * @throws Database errors; performs read-only queries.
+ */
 export async function getLatestImport(source?: XhsImportResult['source']): Promise<XhsImportResult | null> {
   const importResult = source
     ? await pool.query('SELECT * FROM imports WHERE source = $1 ORDER BY imported_at DESC LIMIT 1', [source])
     : await pool.query('SELECT * FROM imports ORDER BY imported_at DESC LIMIT 1')
   if (!importResult.rowCount) return null
   const record = importResult.rows[0]
+  if (source === 'xiaohongshu-30-day') {
+    const reports = await pool.query(
+      `SELECT DISTINCT ON (s.name) i.* FROM imports i
+       JOIN imported_sheets s ON s.import_id = i.id
+       WHERE i.source = $1 AND i.date_start IS NOT DISTINCT FROM $2::date
+         AND i.date_end IS NOT DISTINCT FROM $3::date
+         AND s.name IN ('账号总体观看数据', '账号总体互动数据', '账号总体涨粉数据', '账号总体发布数据')
+       ORDER BY s.name, i.imported_at DESC, i.id DESC`,
+      [source, record.date_start, record.date_end],
+    )
+    return mergeAccountImports(await Promise.all((reports.rowCount ? reports.rows : [record]).map(loadImportRecord)))
+  }
+  return loadImportRecord(record)
+}
 
+async function loadImportRecord(record: Record<string, any>): Promise<XhsImportResult> {
   const [metricsResult, trendsResult, sheetsResult, contentItemsResult, noteDetailMetricsResult, noteDetailSeriesResult] = await Promise.all([
     pool.query('SELECT * FROM import_metrics WHERE import_id = $1', [record.id]),
     pool.query('SELECT metric, occurred_on, value, raw_value FROM import_trend_points WHERE import_id = $1 ORDER BY occurred_on ASC', [record.id]),
@@ -453,6 +483,9 @@ export async function getLatestImport(source?: XhsImportResult['source']): Promi
   if (metricRow.new_followers != null) metrics.newFollowers = Number(metricRow.new_followers)
   if (metricRow.unfollows != null) metrics.unfollows = Number(metricRow.unfollows)
   if (metricRow.profile_visitors != null) metrics.profileVisitors = Number(metricRow.profile_visitors)
+  if (metricRow.total_posts != null) metrics.totalPosts = Number(metricRow.total_posts)
+  if (metricRow.video_posts != null) metrics.videoPosts = Number(metricRow.video_posts)
+  if (metricRow.image_posts != null) metrics.imagePosts = Number(metricRow.image_posts)
 
   const storedFile = record.object_key ? {
     bucket: record.object_bucket,
@@ -686,4 +719,146 @@ export async function updateAppSettings(update: AppSettingsUpdate): Promise<AppS
     [next.theme, next.fontScale, next.webhookEnabled, next.webhookType, next.webhookUrl, next.fluctuationThresholdPercent],
   )
   return mapAppSettings(result.rows[0])
+}
+
+function mapAccountProfile(row: Record<string, unknown>): AccountProfile {
+  return {
+    positioning: String(row.positioning ?? ''),
+    audience: String(row.audience ?? ''),
+    goal: (row.goal ?? null) as AccountProfile['goal'],
+    stage: String(row.stage ?? ''),
+    contentPillars: (row.content_pillars ?? []) as string[],
+    persona: String(row.persona ?? ''),
+    avoid: String(row.avoid ?? ''),
+    benchmarkAccounts: String(row.benchmark_accounts ?? ''),
+    updatedAt: row.updated_at ? new Date(row.updated_at as Date | string).toISOString() : null,
+  }
+}
+
+/**
+ * 读取账号画像（单例）。
+ * @returns 账号画像；尚未填写时返回各字段为空的默认画像（updatedAt 为 null）。
+ * @throws 数据库查询失败时抛出原始错误。
+ */
+export async function getAccountProfile(): Promise<AccountProfile> {
+  const result = await pool.query('SELECT * FROM account_profile WHERE id = 1')
+  return mapAccountProfile(result.rows[0] ?? {})
+}
+
+/**
+ * 部分更新账号画像，未提供的字段保持原值。
+ * @param update 已通过 accountProfileUpdateSchema 校验的字段。
+ * @returns 更新后的完整画像。
+ * @throws 数据库写入失败时抛出原始错误。
+ * @remarks 行不存在时会自动插入（兼容未跑迁移种子数据的库）。
+ */
+export async function updateAccountProfile(update: AccountProfileUpdate): Promise<AccountProfile> {
+  const { updatedAt: _updatedAt, ...current } = await getAccountProfile()
+  const next = { ...current, ...update }
+  const result = await pool.query(
+    `INSERT INTO account_profile (id, positioning, audience, goal, stage, content_pillars, persona, avoid, benchmark_accounts, updated_at)
+     VALUES (1, $1, $2, $3, $4, $5::jsonb, $6, $7, $8, NOW())
+     ON CONFLICT (id) DO UPDATE SET
+       positioning = EXCLUDED.positioning, audience = EXCLUDED.audience, goal = EXCLUDED.goal, stage = EXCLUDED.stage,
+       content_pillars = EXCLUDED.content_pillars, persona = EXCLUDED.persona, avoid = EXCLUDED.avoid,
+       benchmark_accounts = EXCLUDED.benchmark_accounts, updated_at = NOW()
+     RETURNING *`,
+    [next.positioning, next.audience, next.goal, next.stage, JSON.stringify(next.contentPillars), next.persona, next.avoid, next.benchmarkAccounts],
+  )
+  return mapAccountProfile(result.rows[0])
+}
+
+/**
+ * 生成选题去重用的标题键：去掉所有空白并统一小写。
+ * @param title 选题标题。
+ * @returns 去重键。
+ */
+export function topicTitleKey(title: string): string {
+  return title.replace(/\s+/g, '').toLowerCase()
+}
+
+function mapTopic(row: Record<string, unknown>): Topic {
+  return {
+    id: String(row.id),
+    title: String(row.title),
+    angle: String(row.angle ?? ''),
+    rationale: String(row.rationale ?? ''),
+    pillar: row.pillar === null || row.pillar === undefined ? null : String(row.pillar),
+    note: String(row.note ?? ''),
+    status: row.status as Topic['status'],
+    source: row.source as Topic['source'],
+    sourceItemId: row.source_item_id === null || row.source_item_id === undefined ? null : String(row.source_item_id),
+    sourceItemTitle: row.source_item_title === null || row.source_item_title === undefined ? null : String(row.source_item_title),
+    createdAt: new Date(row.created_at as Date | string).toISOString(),
+    updatedAt: new Date(row.updated_at as Date | string).toISOString(),
+  }
+}
+
+/**
+ * 列出选题，按最近更新排序。
+ * @param status 可选，只返回该状态的选题。
+ * @returns 选题列表。
+ * @throws 数据库查询失败时抛出原始错误。
+ */
+export async function listTopics(status?: TopicStatus): Promise<Topic[]> {
+  const result = status
+    ? await pool.query('SELECT * FROM topics WHERE status = $1 ORDER BY updated_at DESC', [status])
+    : await pool.query('SELECT * FROM topics ORDER BY updated_at DESC')
+  return result.rows.map(mapTopic)
+}
+
+/**
+ * 新建选题；与未放弃的选题标题重复（忽略空白和大小写）时不新建，返回已有选题。
+ * @param input 已通过 topicCreateSchema 校验的选题。
+ * @returns topic 为新建或已有的选题，created 表示是否新建。
+ * @throws 数据库写入失败时抛出原始错误。
+ * @remarks 依赖部分唯一索引 topics_active_title_key，并发重复提交也只会保留一条。
+ */
+export async function createTopic(input: TopicCreate): Promise<{ topic: Topic; created: boolean }> {
+  const key = topicTitleKey(input.title)
+  const inserted = await pool.query(
+    `INSERT INTO topics (id, title, title_key, angle, rationale, pillar, source, source_item_id, source_item_title)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+     ON CONFLICT (title_key) WHERE status <> 'dropped' DO NOTHING
+     RETURNING *`,
+    [randomUUID(), input.title, key, input.angle, input.rationale, input.pillar, input.source, input.sourceItemId, input.sourceItemTitle],
+  )
+  if (inserted.rowCount) return { topic: mapTopic(inserted.rows[0]), created: true }
+  const existing = await pool.query(`SELECT * FROM topics WHERE title_key = $1 AND status <> 'dropped' LIMIT 1`, [key])
+  return { topic: mapTopic(existing.rows[0]), created: false }
+}
+
+/**
+ * 部分更新选题，未提供的字段保持原值。
+ * @param id 选题 id。
+ * @param update 已通过 topicUpdateSchema 校验的字段。
+ * @returns 更新后的选题；不存在时返回 null。
+ * @throws Error 改名或恢复后与另一个未放弃的选题重复时抛出「已存在同名选题」；其余数据库错误原样抛出。
+ */
+export async function updateTopic(id: string, update: TopicUpdate): Promise<Topic | null> {
+  const current = await pool.query('SELECT * FROM topics WHERE id = $1', [id])
+  if (!current.rowCount) return null
+  const next = { ...mapTopic(current.rows[0]), ...update }
+  try {
+    const result = await pool.query(
+      `UPDATE topics SET title = $2, title_key = $3, angle = $4, rationale = $5, pillar = $6, note = $7, status = $8, updated_at = NOW()
+       WHERE id = $1 RETURNING *`,
+      [id, next.title, topicTitleKey(next.title), next.angle, next.rationale, next.pillar, next.note, next.status],
+    )
+    return result.rowCount ? mapTopic(result.rows[0]) : null
+  } catch (error) {
+    if ((error as { code?: string }).code === '23505') throw new Error('已存在同名选题')
+    throw error
+  }
+}
+
+/**
+ * 删除选题。
+ * @param id 选题 id。
+ * @returns 是否删除了一条记录。
+ * @throws 数据库写入失败时抛出原始错误。
+ */
+export async function deleteTopic(id: string): Promise<boolean> {
+  const result = await pool.query('DELETE FROM topics WHERE id = $1', [id])
+  return Boolean(result.rowCount)
 }

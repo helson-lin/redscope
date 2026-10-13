@@ -1,0 +1,95 @@
+import { z } from 'zod'
+
+const imageUrl = z.string().max(8192).url().refine((value) => {
+  const url = new URL(value)
+  return url.protocol === 'https:' && url.hostname === 'pbs.twimg.com' && !url.username && !url.password && (!url.port || url.port === '443') && url.pathname.startsWith('/media/')
+}, '仅支持 X 原图地址（https://pbs.twimg.com/media/…）')
+
+export const studioImageUrlSchema = imageUrl
+
+// 素材来源：X 推文、GitHub 仓库/Release、公开网页文章、手动粘贴的文本。只有 X 推文支持原图。
+export const studioSourceKindSchema = z.enum(['x', 'github', 'web', 'text'])
+export type StudioSourceKind = z.infer<typeof studioSourceKindSchema>
+
+export const studioSourceKindLabels: Record<StudioSourceKind, string> = {
+  x: 'X 推文',
+  github: 'GitHub',
+  web: '网页文章',
+  text: '粘贴文本',
+}
+
+export const studioRequestSchema = z.object({
+  kind: studioSourceKindSchema.default('x'),
+  // text 类型可以不填链接（仅作来源标注）；其余类型必填，格式由服务端按类型校验。
+  url: z.string().trim().max(500).default(''),
+  text: z.string().trim().max(12000).default(''),
+  images: z.array(imageUrl).max(4).default([]),
+  direction: z.string().trim().max(500).default(''),
+  // 素材是账号主人自己的作品（自己的项目、文章、推文）：用第一人称写，导出时不加来源署名。
+  ownWork: z.boolean().default(false),
+}).superRefine((request, context) => {
+  if (request.kind !== 'text' && !request.url) context.addIssue({ code: 'custom', message: '请填写素材链接', path: ['url'] })
+  if (request.kind === 'text' && !request.text) context.addIssue({ code: 'custom', message: '请粘贴素材正文', path: ['text'] })
+  if (request.kind !== 'x' && request.images.length) context.addIssue({ code: 'custom', message: '只有 X 推文支持原图', path: ['images'] })
+})
+
+const tweetUrlPattern = /^https:\/\/x\.com\/(?:[A-Za-z0-9_]{1,50}|i\/web)\/status\/\d{1,25}$/
+
+// 旧版草稿没有 kind 字段，一律视为 X 推文，保证浏览器里保存的草稿仍能恢复。
+export const studioSourceSchema = z.object({
+  kind: studioSourceKindSchema.default('x'),
+  // text 类型未提供链接时为空字符串
+  url: z.union([z.literal(''), z.string().url().max(500)]),
+  id: z.string().regex(/^[A-Za-z0-9._-]{1,200}$/),
+  title: z.string().max(300).default(''),
+  author: z.string().max(200),
+  text: z.string().trim().max(16000),
+  images: z.array(imageUrl).max(4),
+  mode: z.enum(['public', 'api', 'manual']),
+  warnings: z.array(z.string().max(500)).max(10),
+  ownWork: z.boolean().default(false),
+}).superRefine((source, context) => {
+  if (!source.text && !source.images.length) context.addIssue({ code: 'custom', message: '素材需要包含正文或图片', path: ['text'] })
+  if (source.kind === 'x' && (!tweetUrlPattern.test(source.url) || !/^\d{1,25}$/.test(source.id))) context.addIssue({ code: 'custom', message: 'X 推文链接格式不正确', path: ['url'] })
+  if (source.kind !== 'x' && source.images.length) context.addIssue({ code: 'custom', message: '只有 X 推文支持原图', path: ['images'] })
+  if (source.kind !== 'text' && !source.url) context.addIssue({ code: 'custom', message: '缺少来源链接', path: ['url'] })
+})
+
+/** @deprecated 使用 studioSourceSchema；保留旧名以兼容已有引用。 */
+export const tweetSourceSchema = studioSourceSchema
+
+export const studioCopySchema = z.object({
+  summary: z.string().trim().min(1).max(1000),
+  imageAnalysis: z.array(z.string().trim().min(1).max(500)).max(4),
+  title: z.string().trim().min(1).max(20),
+  body: z.string().trim().min(1).max(800),
+  tags: z.array(z.string().trim().regex(/^[\p{L}\p{N}_]{1,15}$/u)).min(1).max(5),
+})
+
+// Analysis and editable drafts have no platform length limit. Keep the complete
+// model result for review; enforce publication limits when exporting the note.
+export const studioDraftCopySchema = studioCopySchema.extend({
+  summary: z.string().trim().min(1).max(8000),
+  imageAnalysis: z.array(z.string().trim().min(1).max(4000)).max(4),
+  title: z.string().trim().min(1).max(200),
+  body: z.string().trim().min(1).max(8000),
+  tags: z.array(z.string().trim().min(1).max(100)).min(1).max(20),
+})
+
+export const studioPublicationCopySchema = studioCopySchema.pick({
+  title: true, body: true, tags: true,
+})
+
+export const studioDraftSchema = z.object({
+  source: studioSourceSchema,
+  copy: studioDraftCopySchema,
+  imageMode: z.enum(['vision', 'text-only']),
+  generatedAt: z.string().datetime(),
+})
+
+export type StudioRequest = z.infer<typeof studioRequestSchema>
+export type StudioSource = z.infer<typeof studioSourceSchema>
+/** @deprecated 使用 StudioSource。 */
+export type TweetSource = StudioSource
+export type StudioCopy = z.infer<typeof studioCopySchema>
+export type StudioDraft = z.infer<typeof studioDraftSchema>
