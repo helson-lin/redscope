@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { StudioWorkspace } from './studio-workspace.tsx'
 import StudioPage from '../../app/(dashboard)/studio/page.tsx'
 
-const draft = { source: { id: '123', url: 'https://x.com/example/status/123', author: 'example', text: '<script>bad</script>', images: ['https://pbs.twimg.com/media/example.jpg'], mode: 'public', warnings: ['仅分析单条'] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', copy: { summary: '摘要', imageAnalysis: [], title: '草稿标题', body: '草稿正文', tags: ['分享'], cards: [{ heading: '封面', body: '内容' }, { heading: '要点一', body: '内容一' }, { heading: '要点二', body: '内容二' }] } }
+const draft = { source: { kind: 'x', title: '', ownWork: false, id: '123', url: 'https://x.com/example/status/123', author: 'example', text: '<script>bad</script>', images: ['https://pbs.twimg.com/media/example.jpg'], mode: 'public', warnings: ['仅分析单条'] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', copy: { summary: '摘要', imageAnalysis: [], title: '草稿标题', body: '草稿正文', tags: ['分享'], cards: [{ heading: '封面', body: '内容' }, { heading: '要点一', body: '内容一' }, { heading: '要点二', body: '内容二' }] } }
 
 test('route renders safe empty workspace with required link and disabled generation', async () => {
   const html = renderToStaticMarkup(await StudioPage({ searchParams: Promise.resolve({}) }))
@@ -42,4 +42,20 @@ test('overlong generated text remains editable with specific publication warning
 test('route passes a single topic id to the workspace and ignores repeated params', async () => {
   assert.equal((await StudioPage({ searchParams: Promise.resolve({ topic: 'abc' }) })).props.topicId, 'abc')
   assert.equal((await StudioPage({ searchParams: Promise.resolve({ topic: ['a', 'b'] }) })).props.topicId, null)
+})
+
+test('non-X drafts link to their source, hide photo controls and explain missing images', () => {
+  const html = renderToStaticMarkup(createElement(StudioWorkspace, { initialDraft: { ...draft, source: { ...draft.source, kind: 'github', url: 'https://github.com/a/b', id: 'a-b', title: 'a/b', author: 'a', images: [] } } }))
+  assert.match(html, /查看来源/); assert.doesNotMatch(html, /查看原推文/)
+  assert.match(html, /原始素材 · GitHub · a\/b/)
+  assert.match(html, /这类素材不带配图/); assert.doesNotMatch(html, /本次未分析原图|添加原作者水印/)
+  assert.match(html, /aria-checked="true"[^>]*>GitHub</)
+  assert.match(html, /GitHub 链接/)
+})
+
+test('own-work drafts start with the own-work box checked and the watermark off', () => {
+  const html = renderToStaticMarkup(createElement(StudioWorkspace, { initialDraft: { ...draft, source: { ...draft.source, ownWork: true } } }))
+  assert.match(html, /<input type="checkbox"[^>]*checked=""[^>]*\/><span>这是我自己的作品/)
+  assert.doesNotMatch(html, /checked=""[^>]*\/>添加原作者水印/)
+  assert.doesNotMatch(html, /来源 X · @example/)
 })

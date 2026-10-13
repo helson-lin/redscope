@@ -1,0 +1,185 @@
+import { createHash } from 'node:crypto'
+import { studioSourceSchema, type StudioSource } from '@redscope/contracts'
+import { curlWebPage } from './web-tool.ts'
+
+// 推文以外的素材来源。只读取文字，不读取图片；读取结果统一成 StudioSource，交给同一个生成流程。
+
+/** 素材正文的总长度上限，与 studioSourceSchema.text 一致。 */
+export const maxSourceText = 16000
+
+function shortHash(value: string) {
+  return createHash('sha256').update(value).digest('hex').slice(0, 16)
+}
+
+/**
+ * 校验 GitHub 仓库链接并解析出仓库与可选的 Release 标签。
+ * @param value 用户填写的链接，支持仓库首页、子路径、`/releases/tag/<tag>` 与 `/releases/latest`。
+ * @returns owner、repo、release（标签名、'latest' 或 null）和规范化后的链接；不发起任何请求。
+ * @throws Error 不是 https://github.com/<owner>/<repo> 形式的链接时。
+ */
+export function parseGithubUrl(value: string) {
+  let url: URL
+  try { url = new URL(value.trim()) } catch { throw new Error('请输入完整的 GitHub 仓库链接') }
+  const match = url.pathname.match(/^\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?(?:\/(.*))?\/?$/)
+  if (url.protocol !== 'https:' || !['github.com', 'www.github.com'].includes(url.hostname) || url.username || url.password || (url.port && url.port !== '443') || !match) {
+    throw new Error('仅支持 https://github.com/用户名/仓库名 形式的链接')
+  }
+  const [, owner, repo, rest = ''] = match
+  if (repo === '.' || repo === '..') throw new Error('仅支持 https://github.com/用户名/仓库名 形式的链接')
+  const tag = rest.match(/^releases\/tag\/([^/]{1,100})\/?$/)?.[1]
+  const release = tag ? decodeURIComponent(tag) : /^releases\/latest\/?$/.test(rest) ? 'latest' : null
+  const base = `https://github.com/${owner}/${repo}`
+  return {
+    owner,
+    repo,
+    release,
+    url: release === null ? base : release === 'latest' ? `${base}/releases/latest` : `${base}/releases/tag/${encodeURIComponent(release)}`,
+  }
+}
+
+async function githubRequest(path: string, accept: string) {
+  const headers: Record<string, string> = { Accept: accept, 'User-Agent': 'RedScope', 'X-GitHub-Api-Version': '2022-11-28' }
+  if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`
+  const response = await fetch(`https://api.github.com${path}`, { headers, redirect: 'error', signal: AbortSignal.timeout(15000) })
+  if (response.status === 404) { await response.body?.cancel().catch(() => undefined); return null }
+  if (response.status === 403 || response.status === 429) {
+    await response.body?.cancel().catch(() => undefined)
+    throw new Error('触发了 GitHub 访问频率限制，请稍后重试，或在服务端配置 GITHUB_TOKEN。')
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined)
+    throw new Error(`GitHub 接口请求失败（HTTP ${response.status}），请稍后重试。`)
+  }
+  const length = Number(response.headers.get('content-length'))
+  if (length > 2_000_000) { await response.body?.cancel().catch(() => undefined); throw new Error('GitHub 返回内容过大') }
+  const text = await response.text()
+  if (text.length > 2_000_000) throw new Error('GitHub 返回内容过大')
+  return text
+}
+
+function cleanMarkdown(markdown: string) {
+  return markdown
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/<img\b[^>]*>/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+type GithubRepo = { full_name?: string; description?: string | null; stargazers_count?: number; language?: string | null; homepage?: string | null; topics?: string[]; archived?: boolean }
+type GithubRelease = { name?: string | null; tag_name?: string; published_at?: string | null; body?: string | null }
+
+/**
+ * 通过 GitHub REST API 读取仓库简介、README 和（可选的）Release 说明，整理成素材。
+ * @param value GitHub 链接，格式见 parseGithubUrl。
+ * @returns kind 为 github 的素材；README 过长时截断并在 warnings 中说明。
+ * @throws Error 链接格式不正确、仓库不存在或为私有、触发频率限制、接口失败，或仓库没有任何可用文字时。
+ * @remarks 只请求 api.github.com，配置了 GITHUB_TOKEN 时带上令牌；不读取代码与图片。
+ */
+export async function readGithubSource(value: string): Promise<StudioSource> {
+  const link = parseGithubUrl(value)
+  const base = `/repos/${link.owner}/${link.repo}`
+  const repoText = await githubRequest(base, 'application/vnd.github+json')
+  if (repoText === null) throw new Error('仓库不存在或为私有仓库，目前只支持公开仓库。')
+  const repo = JSON.parse(repoText) as GithubRepo
+  const [readme, releaseText] = await Promise.all([
+    githubRequest(`${base}/readme`, 'application/vnd.github.raw'),
+    link.release === null ? Promise.resolve(null)
+      : githubRequest(link.release === 'latest' ? `${base}/releases/latest` : `${base}/releases/tags/${encodeURIComponent(link.release)}`, 'application/vnd.github+json'),
+  ])
+  const release = releaseText === null ? null : JSON.parse(releaseText) as GithubRelease
+  const warnings = ['只读取仓库简介、README 与 Release 说明，不读取代码和图片。']
+  if (link.release !== null && !release) warnings.push(link.release === 'latest' ? '仓库还没有发布任何 Release。' : `没有找到 Release「${link.release}」。`)
+  if (repo.archived) warnings.push('该仓库已归档，不再维护。')
+
+  const header = [
+    `仓库：${repo.full_name ?? `${link.owner}/${link.repo}`}${typeof repo.stargazers_count === 'number' ? `（★ ${repo.stargazers_count}）` : ''}${repo.language ? `，主要语言 ${repo.language}` : ''}`,
+    ...(repo.description ? [`简介：${repo.description}`] : []),
+    ...(repo.homepage ? [`主页：${repo.homepage}`] : []),
+    ...(repo.topics?.length ? [`话题：${repo.topics.join('、')}`] : []),
+  ]
+  if (release) {
+    const meta = [release.tag_name, release.published_at ? `发布于 ${release.published_at.slice(0, 10)}` : ''].filter(Boolean).join('，')
+    header.push('', `Release：${release.name || release.tag_name || '未命名'}${meta ? `（${meta}）` : ''}`)
+    if (release.body?.trim()) header.push(cleanMarkdown(release.body))
+  }
+  let text = header.join('\n')
+  const readmeText = readme ? cleanMarkdown(readme) : ''
+  if (readmeText) {
+    const room = maxSourceText - text.length - 12
+    if (room > 200) {
+      if (readmeText.length > room) warnings.push('README 较长，只读取了前面部分。')
+      text += `\n\nREADME：\n${readmeText.slice(0, room)}`
+    }
+  } else warnings.push('仓库没有 README。')
+  if (!repo.description && !readmeText && !release?.body?.trim()) throw new Error('仓库没有简介、README 或 Release 说明，无法生成内容。请改用「粘贴文本」手动提供素材。')
+
+  return studioSourceSchema.parse({
+    kind: 'github',
+    url: link.url,
+    id: `${link.owner}-${link.repo}${release?.tag_name ? `-${release.tag_name}` : ''}`.replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 200),
+    title: `${link.owner}/${link.repo}${release?.tag_name ? ` ${release.tag_name}` : ''}`,
+    author: link.owner,
+    text: text.slice(0, maxSourceText),
+    images: [],
+    mode: 'api',
+    warnings,
+  })
+}
+
+/**
+ * 通过隔离的网页沙箱读取公开网页正文。
+ * @param value 用户填写的 http/https 网页链接。
+ * @returns kind 为 web 的素材，作者为网站域名。
+ * @throws Error 链接格式不正确、沙箱未配置或不可用、抓取失败，或网页没有可读正文时；错误信息会建议改用「粘贴文本」。
+ * @remarks 实际请求由 WEB_SANDBOX_URL 指向的沙箱完成（含公网地址校验与重定向限制），本服务不直接访问该网页。
+ */
+export async function readWebSource(value: string): Promise<StudioSource> {
+  let url: URL
+  try { url = new URL(value.trim()) } catch { throw new Error('请输入完整的网页链接') }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('仅支持 http:// 或 https:// 的公开网页链接')
+  const result = await curlWebPage(url.href, new Set([url.href]), AbortSignal.timeout(20000))
+  if ('error' in result) throw new Error(`网页读取失败：${result.error}。可以改用「粘贴文本」手动提供正文。`)
+  const text = result.content.trim()
+  if (text.length < 50) throw new Error('没有读取到足够的网页正文（可能需要登录或由脚本渲染）。可以改用「粘贴文本」手动提供正文。')
+  const finalUrl = (() => { try { return new URL(result.url).href } catch { return url.href } })()
+  return studioSourceSchema.parse({
+    kind: 'web',
+    url: finalUrl.slice(0, 500),
+    id: `web-${shortHash(finalUrl)}`,
+    title: result.title.slice(0, 300),
+    author: new URL(finalUrl).hostname,
+    text: text.slice(0, maxSourceText),
+    images: [],
+    mode: 'public',
+    warnings: ['只读取网页正文文字，不读取图片、视频和评论。'],
+  })
+}
+
+/**
+ * 把手动粘贴的文本整理成素材。
+ * @param input.text 素材正文（必填）。
+ * @param input.url 可选的来源链接，只用于标注，不会被访问。
+ * @returns kind 为 text 的素材。
+ * @throws Error 正文为空或来源链接不是 http/https 链接时。
+ */
+export function readTextSource(input: { text: string; url: string }): StudioSource {
+  const text = input.text.trim()
+  if (!text) throw new Error('请粘贴素材正文')
+  let url = ''
+  if (input.url.trim()) {
+    try { url = new URL(input.url.trim()).href } catch { throw new Error('来源链接格式不正确') }
+    if (!/^https?:$/.test(new URL(url).protocol)) throw new Error('来源链接只支持 http:// 或 https://')
+  }
+  return studioSourceSchema.parse({
+    kind: 'text',
+    url: url.slice(0, 500),
+    id: `text-${shortHash(text)}`,
+    title: '',
+    author: url ? new URL(url).hostname : '手动提供',
+    text: text.slice(0, maxSourceText),
+    images: [],
+    mode: 'manual',
+    warnings: text.length > maxSourceText ? ['素材较长，只使用了前面部分。'] : [],
+  })
+}

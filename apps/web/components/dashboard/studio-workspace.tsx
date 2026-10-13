@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, CheckCircle2, Download, Lightbulb, Link2, Loader2, Sparkles } from 'lucide-react'
-import { studioDraftSchema, type StudioDraft, type Topic } from '@redscope/contracts'
+import { studioDraftSchema, studioSourceKindLabels, studioSourceKindSchema, type StudioDraft, type StudioSourceKind, type Topic } from '@redscope/contracts'
 import { fetchTopics, updateTopic } from '../../lib/import-api'
 import { topicStudioDirection } from '../../lib/topics'
 import { buildPublicationBundle, publicationText, studioPublicationProblems } from '../../lib/studio-export'
@@ -12,6 +12,13 @@ const storageKey = 'redscope.studio.draft.v1'
 const inputClass = 'w-full rounded-lg border border-[var(--border)] bg-[var(--card)] px-3 py-2.5 text-sm outline-none focus:border-[var(--brand-accent)] focus:ring-2 focus:ring-[var(--brand-accent-tint)] disabled:opacity-60'
 const buttonClass = 'inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-accent)] disabled:opacity-50 disabled:cursor-not-allowed'
 
+const sourceFields: Record<StudioSourceKind, { label: string; placeholder: string; hint: string }> = {
+  x: { label: 'X 推文链接', placeholder: 'https://x.com/…/status/…', hint: '读取推文正文和原图，可用视觉模型分析配图。' },
+  github: { label: 'GitHub 链接', placeholder: 'https://github.com/用户名/仓库名', hint: '读取仓库简介、README；链接到某个 Release 时同时读取更新说明。' },
+  web: { label: '网页文章链接', placeholder: 'https://…', hint: '读取公开网页的正文文字。需要登录或由脚本渲染的页面可能读不到，可改用「粘贴文本」。' },
+  text: { label: '来源链接', placeholder: '选填，仅用于标注来源', hint: '粘贴笔记、文档或草稿；AI 只依据这些文字创作。' },
+}
+
 function download(bytes: Uint8Array, name: string) {
   const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'application/zip' }))
   const link = document.createElement('a'); link.href = url; link.download = name; link.click()
@@ -19,7 +26,8 @@ function download(bytes: Uint8Array, name: string) {
 }
 
 /**
- * Display the X-to-Xiaohongshu editor, source analysis, original reference images and export actions.
+ * Display the material-to-Xiaohongshu editor (X post, GitHub repo, web article or pasted text), source analysis,
+ * original X reference images and export actions.
  * @param props.initialDraft Optional schema-valid initial draft for embedded previews and tests.
  * @param props.topicId Optional topic-library id; prefills the creative direction, moves the topic to
  * 「创作中」 and offers marking it 「已发布」. An unknown id shows an inline error and the editor still works.
@@ -29,12 +37,14 @@ function download(bytes: Uint8Array, name: string) {
  * clipboard and download a ZIP; errors are displayed inline. Never publishes a note.
  */
 export function StudioWorkspace({ initialDraft = null, topicId = null }: { initialDraft?: StudioDraft | null; topicId?: string | null } = {}) {
+  const [kind, setKind] = useState<StudioSourceKind>(initialDraft?.source.kind ?? 'x')
   const [url, setUrl] = useState(initialDraft?.source.url ?? '')
   const [text, setText] = useState(''); const [images, setImages] = useState(''); const [direction, setDirection] = useState('')
   const [draft, setDraft] = useState<StudioDraft | null>(initialDraft)
   const [tagsText, setTagsText] = useState(initialDraft?.copy.tags.map((tag) => `#${tag}`).join(' ') ?? '')
   const [selectedImages, setSelectedImages] = useState<string[]>(initialDraft?.source.images ?? [])
-  const [addWatermark, setAddWatermark] = useState(true)
+  const [addWatermark, setAddWatermark] = useState(!initialDraft?.source.ownWork)
+  const [ownWork, setOwnWork] = useState(initialDraft?.source.ownWork ?? false)
   const [author, setAuthor] = useState(initialDraft ? referenceAuthor(initialDraft.source) : '')
   const [busy, setBusy] = useState(false); const [exporting, setExporting] = useState(false)
   const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [restored, setRestored] = useState(false)
@@ -49,7 +59,7 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
         const stored = localStorage.getItem(storageKey)
         if (stored) {
           const parsed = studioDraftSchema.safeParse(JSON.parse(stored))
-          if (parsed.success) { setDraft(parsed.data); setSelectedImages(parsed.data.source.images); setAuthor(referenceAuthor(parsed.data.source)); setTagsText(parsed.data.copy.tags.map((tag) => `#${tag}`).join(' ')); setUrl(parsed.data.source.url); setNotice('已恢复此浏览器中的草稿') }
+          if (parsed.success) { setDraft(parsed.data); setSelectedImages(parsed.data.source.images); setAuthor(referenceAuthor(parsed.data.source)); setTagsText(parsed.data.copy.tags.map((tag) => `#${tag}`).join(' ')); setKind(parsed.data.source.kind); setUrl(parsed.data.source.url); setOwnWork(parsed.data.source.ownWork); setAddWatermark(!parsed.data.source.ownWork); setNotice('已恢复此浏览器中的草稿') }
         }
       } catch { /* Storage may be unavailable; editor still works. */ }
     }
@@ -92,11 +102,11 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
     const controller = new AbortController(); request.current = controller
     const timer = setTimeout(() => controller.abort(), 150000)
     try {
-      const response = await fetch('/api/studio/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal, body: JSON.stringify({ url, text, images: images.split(/\s+/).filter(Boolean), direction }) })
+      const response = await fetch('/api/studio/generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal, body: JSON.stringify({ kind, url, text, images: kind === 'x' ? images.split(/\s+/).filter(Boolean) : [], direction, ownWork }) })
       const body = await response.json()
       if (!response.ok) throw new Error(body.error || '生成失败')
       const parsed = studioDraftSchema.parse(body.data)
-      setDraft(parsed); setSelectedImages(parsed.source.images); setAuthor(referenceAuthor(parsed.source)); setTagsText(parsed.copy.tags.map((tag) => `#${tag}`).join(' ')); setNotice('草稿已生成，可以修改文案、选择原图和作者水印后导出')
+      setDraft(parsed); setAddWatermark(!parsed.source.ownWork); setSelectedImages(parsed.source.images); setAuthor(referenceAuthor(parsed.source)); setTagsText(parsed.copy.tags.map((tag) => `#${tag}`).join(' ')); setNotice(parsed.source.images.length ? '草稿已生成，可以修改文案、选择原图和作者水印后导出' : '草稿已生成，可以修改文案后导出')
     } catch (cause) { if (request.current === controller) setError(cause instanceof Error && cause.name === 'AbortError' ? '生成已取消或超时，可重试' : cause instanceof Error ? cause.message : '生成失败') }
     finally { clearTimeout(timer); if (request.current === controller) { setBusy(false); request.current = null } }
   }
@@ -120,14 +130,14 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
   }
 
   function reset() {
-    setDraft(null); setSelectedImages([]); setAuthor(''); setTagsText(''); setUrl(''); setText(''); setImages(''); setDirection(''); setError(''); setNotice('草稿已清除')
+    setDraft(null); setSelectedImages([]); setAuthor(''); setTagsText(''); setUrl(''); setText(''); setImages(''); setDirection(''); setOwnWork(false); setAddWatermark(true); setError(''); setNotice('草稿已清除')
     try { localStorage.removeItem(storageKey) } catch { /* No storage to clear. */ }
   }
 
   return <div className="mx-auto w-full max-w-7xl space-y-6 p-4 pb-12 md:p-8">
     <header className="flex flex-wrap items-end justify-between gap-4">
-      <div><p className="mb-2 text-xs font-medium tracking-[.16em] text-[var(--brand-accent)]">REDSCOPE / CREATE</p><h1 className="text-2xl font-semibold tracking-tight">一条推文，一篇新笔记。</h1><p className="mt-2 text-sm text-[var(--text-secondary)]">从 X 的观点出发，整理成适合小红书的文案，搭配原图作为参考。</p></div>
-      <span className="rounded-full bg-[var(--surface-inset)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">原图参考 · 作者署名</span>
+      <div><p className="mb-2 text-xs font-medium tracking-[.16em] text-[var(--brand-accent)]">REDSCOPE / CREATE</p><h1 className="text-2xl font-semibold tracking-tight">一份素材，一篇新笔记。</h1><p className="mt-2 text-sm text-[var(--text-secondary)]">从 X 推文、GitHub 项目、网页文章或你自己的文字出发，整理成适合小红书的文案。</p></div>
+      <span className="rounded-full bg-[var(--surface-inset)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">只依据素材 · 保留来源</span>
     </header>
     {topic && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--card)] px-4 py-3 text-sm">
       <span className="flex min-w-0 items-center gap-2"><Lightbulb className="size-4 shrink-0 text-[var(--brand-accent)]" /><span className="truncate">正在为选题「{topic.title}」创作 · {topic.status === 'published' ? '已发布' : '创作中'}</span></span>
@@ -135,31 +145,36 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
         {topic.status !== 'published' && <button type="button" onClick={() => void markTopicPublished()} className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)]"><CheckCircle2 className="size-3.5" />标记为已发布</button>}
         <a href="/topics" className="text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)]">返回选题库</a>
       </span>
-      <p className="w-full text-xs text-[var(--text-faint)]">已把选题填入「创作方向」。内容工坊仍需要一条推文作为素材，AI 只依据素材写作，不会凭选题编造内容。</p>
+      <p className="w-full text-xs text-[var(--text-faint)]">已把选题填入「创作方向」。请再提供一份素材（推文、GitHub、网页或粘贴文本），AI 只依据素材写作，不会凭选题编造内容。</p>
     </div>}
     <div aria-live="polite">{notice && <p className="rounded-lg bg-[var(--status-good-tint)] px-4 py-3 text-sm text-[var(--status-good-text)]">{notice}</p>}</div>
     {error && <p role="alert" className="rounded-lg bg-[var(--status-critical-tint)] px-4 py-3 text-sm text-[var(--status-critical-text)]">{error}</p>}
     <div className="grid items-start gap-6 xl:grid-cols-[340px_minmax(0,1fr)]">
       <form onSubmit={generate} className="space-y-5 rounded-xl border border-[var(--border)] bg-[var(--card)] p-5">
         <div className="flex items-center gap-2 text-sm font-semibold"><Link2 className="size-4 text-[var(--brand-accent)]" />01 / 提供素材</div>
-        <label className="block space-y-2 text-sm font-medium">X 推文链接<input required type="url" maxLength={500} placeholder="https://x.com/…/status/…" value={url} onChange={(event) => setUrl(event.target.value)} className={inputClass} disabled={busy} /></label>
+        <div role="radiogroup" aria-label="素材类型" className="grid grid-cols-2 gap-1.5 rounded-lg bg-[var(--surface-inset)] p-1">
+          {studioSourceKindSchema.options.map((option) => <button key={option} type="button" role="radio" aria-checked={kind === option} disabled={busy} onClick={() => { setKind(option); setError('') }} className={`rounded-md px-2 py-1.5 text-xs transition-colors ${kind === option ? 'bg-[var(--card)] font-medium text-[var(--foreground)] shadow-sm' : 'text-[var(--text-secondary)] hover:text-[var(--foreground)]'}`}>{studioSourceKindLabels[option]}</button>)}
+        </div>
+        {kind === 'text' && <label className="block space-y-2 text-sm font-medium">素材正文<textarea required rows={8} maxLength={12000} placeholder="粘贴你的笔记、文档或草稿" value={text} onChange={(event) => setText(event.target.value)} className={inputClass} disabled={busy} /></label>}
+        <label className="block space-y-2 text-sm font-medium">{sourceFields[kind].label}{kind === 'text' && <span className="font-normal text-[var(--text-faint)]"> 选填</span>}<input required={kind !== 'text'} type="url" maxLength={500} placeholder={sourceFields[kind].placeholder} value={url} onChange={(event) => setUrl(event.target.value)} className={inputClass} disabled={busy} /><span className="block text-xs font-normal text-[var(--text-faint)]">{sourceFields[kind].hint}</span></label>
         <label className="block space-y-2 text-sm font-medium">创作方向 <span className="font-normal text-[var(--text-faint)]">选填</span><textarea rows={3} maxLength={500} placeholder="例如：面向独立开发者，提炼可以立即行动的建议" value={direction} onChange={(event) => setDirection(event.target.value)} className={inputClass} disabled={busy} /></label>
-        <details className="rounded-lg bg-[var(--surface-subtle)] p-3"><summary className="cursor-pointer text-sm text-[var(--text-secondary)]">无法读取链接？手动补充素材</summary><div className="mt-4 space-y-4">
+        <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={ownWork} onChange={(event) => setOwnWork(event.target.checked)} disabled={busy} className="mt-0.5 accent-[var(--brand-accent)]" /><span>这是我自己的作品<span className="block text-xs text-[var(--text-faint)]">用第一人称写，导出时不加来源署名和原作者水印。</span></span></label>
+        {kind === 'x' && <details className="rounded-lg bg-[var(--surface-subtle)] p-3"><summary className="cursor-pointer text-sm text-[var(--text-secondary)]">无法读取链接？手动补充素材</summary><div className="mt-4 space-y-4">
           <label className="block space-y-2 text-sm">推文原文<textarea rows={6} maxLength={12000} value={text} onChange={(event) => setText(event.target.value)} className={inputClass} disabled={busy} /><span className="block text-xs text-[var(--text-faint)]">填写原文后将直接使用这些素材，不再抓取链接。</span></label>
           <label className="block space-y-2 text-sm">原图链接<textarea rows={3} value={images} onChange={(event) => setImages(event.target.value)} placeholder="https://pbs.twimg.com/media/…" className={inputClass} disabled={busy} /><span className="block text-xs text-[var(--text-faint)]">最多 4 张，每行一个 X 原图地址。纯图片推文可以只补充原图。</span></label>
-        </div></details>
-        <button type="submit" disabled={busy || exporting || !url.trim()} className={`${buttonClass} w-full bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]`}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}{busy ? '正在读取与创作…' : draft ? '重新生成草稿' : '生成小红书草稿'}</button>
+        </div></details>}
+        <button type="submit" disabled={busy || exporting || (kind === 'text' ? !text.trim() : !url.trim())} className={`${buttonClass} w-full bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]`}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}{busy ? '正在读取与创作…' : draft ? '重新生成草稿' : '生成小红书草稿'}</button>
         {busy && <button type="button" onClick={() => request.current?.abort()} className={`${buttonClass} w-full bg-[var(--surface-inset)]`}>取消生成</button>}
-        <p className="text-xs leading-5 text-[var(--text-faint)]">重新生成会替换当前草稿。纯图片推文将依据画面内容创作，无法读取图片时会提示失败。草稿保存在此浏览器。</p>
+        <p className="text-xs leading-5 text-[var(--text-faint)]">重新生成会替换当前草稿。{kind === 'x' ? '纯图片推文将依据画面内容创作，无法读取图片时会提示失败。' : ''}草稿保存在此浏览器。</p>
       </form>
       {!draft ? <section className="flex min-h-[480px] flex-col justify-center rounded-xl border border-dashed border-[var(--border-strong)] p-8 md:p-12">
-        <span className="text-xs tracking-widest text-[var(--text-faint)]">从素材到发布</span><h2 className="mt-4 text-xl font-medium">把有价值的观点，变成自己的表达。</h2><p className="mt-3 max-w-md text-sm leading-7 text-[var(--text-secondary)]">粘贴一条公开推文，自动提炼要点、改写中文文案，发布时可搭配带作者署名的原推文图片。</p><ol className="mt-8 grid gap-4 sm:grid-cols-3">{['分析原文与配图', '编辑文案与署名', '导出文案和参考图'].map((item, i) => <li key={item} className="space-y-3 rounded-lg bg-[var(--surface-inset)] p-4"><span className="text-xs text-[var(--brand-accent)]">0{i + 1}</span><p className="text-sm">{item}</p></li>)}</ol>
+        <span className="text-xs tracking-widest text-[var(--text-faint)]">从素材到发布</span><h2 className="mt-4 text-xl font-medium">把有价值的观点，变成自己的表达。</h2><p className="mt-3 max-w-md text-sm leading-7 text-[var(--text-secondary)]">提供一条推文、一个 GitHub 项目、一篇网页文章或一段文字，自动提炼要点、改写成中文文案。推文的原图可以带作者署名一起导出。</p><ol className="mt-8 grid gap-4 sm:grid-cols-3">{['分析素材', '编辑文案与署名', '导出文案和参考图'].map((item, i) => <li key={item} className="space-y-3 rounded-lg bg-[var(--surface-inset)] p-4"><span className="text-xs text-[var(--brand-accent)]">0{i + 1}</span><p className="text-sm">{item}</p></li>)}</ol>
       </section> : <div className="min-w-0 space-y-5">
         <section className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--card)] p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-sm font-semibold">02 / 素材分析</h2><a href={draft.source.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)]">查看原推文 <ArrowUpRight className="size-3" /></a></div>
+          <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-sm font-semibold">02 / 素材分析</h2>{draft.source.url && <a href={draft.source.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)]">{draft.source.kind === 'x' ? '查看原推文' : '查看来源'} <ArrowUpRight className="size-3" /></a>}</div>
           <p className="whitespace-pre-wrap text-sm leading-7 text-[var(--text-body)]">{draft.copy.summary}</p>
-          <details><summary className="cursor-pointer text-xs text-[var(--text-secondary)]">原始素材 · @{draft.source.author} · {draft.source.mode === 'manual' ? '手动素材' : '自动读取'}</summary><p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-[var(--text-secondary)]">{draft.source.text || '纯图片推文，无文字正文。'}</p></details>
-          {draft.imageMode === 'vision' ? <details><summary className="cursor-pointer text-xs text-[var(--text-secondary)]">查看逐张图片分析（{draft.copy.imageAnalysis.length} 张）</summary><ul className="mt-3 space-y-2 text-sm text-[var(--text-secondary)]">{draft.copy.imageAnalysis.map((item, i) => <li key={i}>原图 {i + 1}：{item}</li>)}</ul></details> : <p className="text-xs text-[var(--muted-foreground)]">本次未分析原图画面，文案和信息卡仅依据推文正文生成。</p>}
+          <details><summary className="cursor-pointer text-xs text-[var(--text-secondary)]">原始素材 · {studioSourceKindLabels[draft.source.kind]} · {draft.source.kind === 'x' ? `@${draft.source.author}` : draft.source.title || draft.source.author} · {draft.source.mode === 'manual' ? '手动素材' : '自动读取'}</summary><p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-[var(--text-secondary)]">{draft.source.text || '纯图片推文，无文字正文。'}</p></details>
+          {draft.source.kind !== 'x' ? null : draft.imageMode === 'vision' ? <details><summary className="cursor-pointer text-xs text-[var(--text-secondary)]">查看逐张图片分析（{draft.copy.imageAnalysis.length} 张）</summary><ul className="mt-3 space-y-2 text-sm text-[var(--text-secondary)]">{draft.copy.imageAnalysis.map((item, i) => <li key={i}>原图 {i + 1}：{item}</li>)}</ul></details> : <p className="text-xs text-[var(--muted-foreground)]">本次未分析原图画面，文案和信息卡仅依据推文正文生成。</p>}
           {draft.source.warnings.map((warning) => <p key={warning} className="text-xs leading-5 text-[var(--muted-foreground)]">{warning}</p>)}
         </section>
         <section className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--card)] p-5">
@@ -185,7 +200,7 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
               <label className="flex items-center gap-2 text-sm text-[var(--text-secondary)]"><input type="checkbox" checked={selectedImages.includes(image)} disabled={busy || exporting} onChange={(event) => setSelectedImages((current) => event.target.checked ? draft.source.images.filter((url) => current.includes(url) || url === image) : current.filter((url) => url !== image))} className="accent-[var(--brand-accent)]" />导出原图 {index + 1}</label>
             </div>)}</div>
             <p className="text-xs leading-5 text-[var(--text-faint)]">可按需选择原图。水印预览为位置示意，导出时保留原图尺寸并添加「来源 X · @原作者」；关闭水印则保留原图文件。水印处理不调用 AI。</p>
-          </> : <p className="text-sm text-[var(--text-secondary)]">原推文没有静态图片，可仅导出文案。</p>}
+          </> : <p className="text-sm text-[var(--text-secondary)]">{draft.source.kind === 'x' ? '原推文没有静态图片，可仅导出文案。' : '这类素材不带配图，可仅导出文案，发布时自行配图。'}</p>}
         </section>
         <footer className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5"><div className="flex flex-wrap gap-3">
           <button type="button" onClick={exportBundle} disabled={busy || exporting || publicationProblems.length > 0 || authorInvalid} className={`${buttonClass} bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]`}>{exporting ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{exporting ? '正在导出…' : '导出发布包 ZIP'}</button>

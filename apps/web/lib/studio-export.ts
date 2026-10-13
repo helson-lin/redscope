@@ -1,4 +1,4 @@
-import { studioDraftSchema, studioPublicationCopySchema, type StudioCopy, type StudioDraft } from '@redscope/contracts'
+import { studioDraftSchema, studioPublicationCopySchema, studioSourceKindLabels, type StudioCopy, type StudioDraft, type StudioSource } from '@redscope/contracts'
 import { fetchReferenceImage, referenceAuthor, watermarkReferenceImage } from './studio-reference-images'
 
 export type ArchiveFile = { name: string; bytes: Uint8Array }
@@ -23,6 +23,21 @@ export function studioPublicationProblems(copy: StudioCopy): string[] {
 }
 
 /**
+ * 生成发布文案末尾的来源署名。
+ * @param source 草稿素材。
+ * @returns X 推文为「来源：@作者」+ 链接；GitHub 为「来源：GitHub · 仓库」+ 链接；网页为「来源：标题或域名」+ 链接；
+ * 标记为自己作品（ownWork）或没有链接的粘贴文本返回空字符串，不加署名。
+ */
+export function sourceAttribution(source: StudioSource): string {
+  if (source.ownWork || (source.kind === 'text' && !source.url)) return ''
+  const author = referenceAuthor(source)
+  const label = source.kind === 'x' ? (author ? `@${author}` : source.author)
+    : source.kind === 'github' ? `GitHub · ${source.title || source.author}`
+    : source.title || source.author
+  return `来源：${label}\n${source.url}`
+}
+
+/**
  * Format editable copy for publication with topics and source attribution.
  * @param draft Schema-valid draft, including any user edits.
  * @returns Plain text within a conservative 1,000-character body budget.
@@ -34,8 +49,8 @@ export function publicationText(draft: StudioDraft): string {
   const parsed = result.data
   const problems = studioPublicationProblems(parsed.copy)
   if (problems.length) throw new Error(`草稿需要调整后才能导出：${problems.join('；')}`)
-  const author = referenceAuthor(parsed.source)
-  const body = `${parsed.copy.body}\n\n${parsed.copy.tags.map((tag) => `#${tag}`).join(' ')}\n\n来源：${author ? `@${author}` : parsed.source.author}\n${parsed.source.url}`
+  const attribution = sourceAttribution(parsed.source)
+  const body = `${parsed.copy.body}\n\n${parsed.copy.tags.map((tag) => `#${tag}`).join(' ')}${attribution ? `\n\n${attribution}` : ''}`
   if ([...body].length > 1000) throw new Error('正文、话题与来源合计超过 1000 字，请缩短后导出')
   return `${parsed.copy.title}\n\n${body}`
 }
@@ -113,7 +128,7 @@ export async function buildPublicationBundle(draft: StudioDraft, options: Public
   const files: ArchiveFile[] = [
     { name: '小红书文案.txt', bytes: encode(text) },
     { name: '草稿.json', bytes: encode(JSON.stringify(draft, null, 2)) },
-    { name: '来源与说明.txt', bytes: encode(`来源：${draft.source.url}\n作者：${draft.source.author}\n原文：${draft.source.text}\n\n${draft.source.warnings.join('\n')}\n图片分析：${draft.imageMode === 'vision' ? '视觉模型已分析原图' : '未分析原图，仅依据正文'}\n参考图数量：${images.length}\n水印：${watermark && images.length ? `来源 X · @${author.trim().replace(/^@/, '')}` : '未添加'}\n\n原图链接：\n${images.join('\n')}\n\n发布方式：按需上传参考图，复制文案，在创作者中心确认发布。`) },
+    { name: '来源与说明.txt', bytes: encode(`素材类型：${studioSourceKindLabels[draft.source.kind]}\n来源：${draft.source.url || '手动提供'}\n作者：${draft.source.author}${draft.source.title ? `\n标题：${draft.source.title}` : ''}${draft.source.ownWork ? '\n自己的作品：是（文案不加来源署名）' : ''}\n原文：${draft.source.text}\n\n${draft.source.warnings.join('\n')}\n图片分析：${draft.imageMode === 'vision' ? '视觉模型已分析原图' : '未分析原图，仅依据正文'}\n参考图数量：${images.length}\n水印：${watermark && images.length ? `来源 X · @${author.trim().replace(/^@/, '')}` : '未添加'}\n\n原图链接：\n${images.join('\n')}\n\n发布方式：按需上传参考图，复制文案，在创作者中心确认发布。`) },
   ]
   for (const [index, url] of images.entries()) {
     const image = await fetchReferenceImage(url)

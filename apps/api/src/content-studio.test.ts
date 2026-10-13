@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { studioRequestSchema, tweetSourceSchema } from '@redscope/contracts'
-import { createStudioRoutes, generateStudioDraft, parseTweetUrl, readTweetSource, studioRoutes } from './content-studio.ts'
+import { createStudioRoutes, generateStudioDraft, maxGenerationAttempts, parseTweetUrl, readStudioSource, readTweetSource, studioRoutes, validateStudioRequestUrl } from './content-studio.ts'
 
 const url = 'https://x.com/example/status/1234567890123456789'
 const photo = 'https://pbs.twimg.com/media/example.jpg'
@@ -106,11 +106,11 @@ test('generation rejects missing keys, invalid JSON, malformed copy, truncation 
   const manual = studioRequestSchema.parse({ url, text: '原文' })
   await mockProvider(async () => { await assert.rejects(generateStudioDraft(manual), /配置/) }, async () => completion())
   for (const [response, pattern] of [
-    [json({ choices: [{ message: { content: 'not JSON' } }] }), /有效的 JSON/],
-    [completion({ ...copy, title: null }), /标题.*类型/],
-    [json({ choices: [{ finish_reason: 'length' }] }), /截断/],
-    [json({ error: 'secret provider details' }, 500), /服务请求失败/],
-  ] as const) await mockProvider(async () => { await assert.rejects(generateStudioDraft(manual), pattern) }, async () => response, { DEEPSEEK_API_KEY: 'test' })
+    [() => json({ choices: [{ message: { content: 'not JSON' } }] }), /有效的 JSON/],
+    [() => completion({ ...copy, title: null }), /标题.*类型/],
+    [() => json({ choices: [{ finish_reason: 'length' }] }), /截断/],
+    [() => json({ error: 'secret provider details' }, 500), /服务请求失败/],
+  ] as const) await mockProvider(async () => { await assert.rejects(generateStudioDraft(manual), pattern) }, async () => response(), { DEEPSEEK_API_KEY: 'test' })
 })
 
 test('vision rejects partial photo analysis', async () => {
@@ -379,4 +379,92 @@ test('studio routes load account context and fall back to none when loading fail
       }, { DEEPSEEK_API_KEY: 'test' })
     } finally { console.error = originalError }
   }
+})
+
+test('validateStudioRequestUrl checks links per source kind without network access', () => {
+  assert.doesNotThrow(() => validateStudioRequestUrl(studioRequestSchema.parse({ url })))
+  assert.doesNotThrow(() => validateStudioRequestUrl(studioRequestSchema.parse({ kind: 'github', url: 'https://github.com/a/b' })))
+  assert.doesNotThrow(() => validateStudioRequestUrl(studioRequestSchema.parse({ kind: 'web', url: 'https://a.example/post' })))
+  assert.doesNotThrow(() => validateStudioRequestUrl(studioRequestSchema.parse({ kind: 'text', text: '内容' })))
+  assert.throws(() => validateStudioRequestUrl(studioRequestSchema.parse({ kind: 'github', url: 'https://gitlab.com/a/b' })), /GitHub|github/)
+  assert.throws(() => validateStudioRequestUrl(studioRequestSchema.parse({ kind: 'web', url: 'ftp://a.example' })), /http/)
+  assert.throws(() => validateStudioRequestUrl(studioRequestSchema.parse({ kind: 'text', text: '内容', url: 'nope' })), /来源链接/)
+  assert.throws(() => validateStudioRequestUrl(studioRequestSchema.parse({ kind: 'x', url: 'https://github.com/a/b' })))
+})
+
+test('readStudioSource dispatches pasted text without network access', async () => {
+  await mockProvider(async () => {
+    const source = await readStudioSource(studioRequestSchema.parse({ kind: 'text', text: '我整理的 AI 写作流程' }))
+    assert.equal(source.kind, 'text')
+  }, async () => { throw new Error('should not fetch') })
+})
+
+test('GitHub sources generate with project guidance and no photos', async () => {
+  await mockProvider(async () => {
+    const result = await generateStudioDraft(studioRequestSchema.parse({ kind: 'github', url: 'https://github.com/a/b' }))
+    assert.deepEqual([result.source.kind, result.imageMode, result.source.images], ['github', 'text-only', []])
+  }, async (request, init) => {
+    const target = String(request)
+    if (target.endsWith('/readme')) return new Response('# B\n一个开源工具')
+    if (target.startsWith('https://api.github.com/')) return json({ full_name: 'a/b', description: '开源工具' })
+    const body = JSON.parse(String(init?.body))
+    assert.match(body.messages[0].content, /把提供的GitHub素材转成小红书图文草稿/)
+    assert.match(body.messages[0].content, /素材是一个开源项目/)
+    assert.match(body.messages[0].content, /本次素材没有可用的配图/)
+    assert.match(body.messages[1].content, /素材来源：GitHub\n来源作者（仅标注归属）：a\n来源标题：a\/b/)
+    return completion(copy)
+  }, { DEEPSEEK_API_KEY: 'test' })
+})
+
+test('studio route reports per-kind validation errors before generating', async () => {
+  const send = (body: unknown) => studioRoutes.request('/generate', { method: 'POST', body: JSON.stringify(body) })
+  const missing = await send({ kind: 'text' })
+  assert.equal(missing.status, 400)
+  assert.match(((await missing.json()) as { error: string }).error, /粘贴素材正文/)
+  assert.equal((await send({ kind: 'github', url: 'https://gitlab.com/a/b' })).status, 400)
+})
+
+test('malformed model output is retried once, then reported', async () => {
+  const manual = studioRequestSchema.parse({ url, text: '原文' })
+  let calls = 0
+  await mockProvider(async () => {
+    assert.equal((await generateStudioDraft(manual)).copy.title, copy.title)
+  }, async () => (calls += 1) === 1 ? json({ choices: [{ message: { content: '{"summary": "截' } }] }) : completion(copy), { DEEPSEEK_API_KEY: 'test' })
+  assert.equal(calls, 2)
+
+  for (const bad of [() => json({ choices: [{ message: { content: 'not JSON' } }] }), () => completion({ ...copy, title: null })]) {
+    calls = 0
+    await mockProvider(async () => { await assert.rejects(generateStudioDraft(manual), /有效的 JSON|格式错误/) }, async () => { calls += 1; return bad() }, { DEEPSEEK_API_KEY: 'test' })
+    assert.equal(calls, maxGenerationAttempts)
+  }
+})
+
+test('unreadable images, truncation and provider failures are not retried', async () => {
+  for (const [request, response, config] of [
+    [studioRequestSchema.parse({ url, text: '原文', images: [photo] }), () => completion({ imageStatus: 'unreadable' }), { CONTENT_AI_API_KEY: 'test', CONTENT_VISION_MODEL: 'vision' }],
+    [studioRequestSchema.parse({ url, text: '原文' }), () => json({ choices: [{ finish_reason: 'length' }] }), { DEEPSEEK_API_KEY: 'test' }],
+    [studioRequestSchema.parse({ url, text: '原文' }), () => json({}, 500), { DEEPSEEK_API_KEY: 'test' }],
+  ] as const) {
+    let calls = 0
+    await mockProvider(async () => { await assert.rejects(generateStudioDraft(request)) }, async () => { calls += 1; return response() }, config)
+    assert.equal(calls, 1)
+  }
+})
+
+test('own-work sources switch to first person and keep the flag on the draft', async () => {
+  await mockProvider(async () => {
+    const result = await generateStudioDraft(studioRequestSchema.parse({ kind: 'text', text: '我做的开源工具 FanBar', ownWork: true }))
+    assert.equal(result.source.ownWork, true)
+  }, async (_request, init) => {
+    const body = JSON.parse(String(init?.body))
+    assert.match(body.messages[0].content, /账号主人自己的作品：用第一人称讲述/)
+    assert.match(body.messages[0].content, /不得编造/)
+    return completion(copy)
+  }, { DEEPSEEK_API_KEY: 'test' })
+  await mockProvider(async () => {
+    assert.equal((await generateStudioDraft(studioRequestSchema.parse({ kind: 'text', text: '别人的文章' }))).source.ownWork, false)
+  }, async (_request, init) => {
+    assert.doesNotMatch(JSON.parse(String(init?.body)).messages[0].content, /第一人称/)
+    return completion(copy)
+  }, { DEEPSEEK_API_KEY: 'test' })
 })

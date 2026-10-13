@@ -5,10 +5,12 @@ const imageTypes = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'
 /**
  * Resolve the original X handle used for the source watermark.
  * @param source Parsed tweet metadata; a manual source may not have an author field.
- * @returns A handle without @, or an empty string if the author cannot be determined.
+ * @returns A handle without @, or an empty string if the author cannot be determined or the source is not an X post.
  * @remarks Prefers the fetched author and falls back to the post URL. No side effects.
  */
 export function referenceAuthor(source: TweetSource): string {
+  // 只有 X 推文带原图，也只有它需要原作者 X 账号水印
+  if (source.kind !== 'x') return ''
   const author = source.author.trim().replace(/^@/, '')
   if (/^[A-Za-z0-9_]{1,50}$/.test(author)) return author
   try { return new URL(source.url).pathname.match(/^\/([A-Za-z0-9_]{1,50})\/status\//)?.[1] ?? '' } catch { return '' }

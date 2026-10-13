@@ -5,12 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import type { StudioDraft } from '@redscope/contracts'
-import { buildPublicationBundle, createStudioZip, publicationText, studioPublicationProblems } from './studio-export.ts'
+import { buildPublicationBundle, createStudioZip, publicationText, sourceAttribution, studioPublicationProblems } from './studio-export.ts'
 import { fetchReferenceImage, referenceAuthor, studioImageProxyUrl, watermarkReferenceImage } from './studio-reference-images.ts'
 
 const photo = 'https://pbs.twimg.com/media/example.jpg'
 const jpeg = new Uint8Array([255, 216, 255, 224, 1, 2, 3])
-const draft: StudioDraft = { source: { id: '123', url: 'https://x.com/a/status/123', author: 'a', text: 'original', images: [], mode: 'public', warnings: [] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', copy: { summary: '摘要', imageAnalysis: [], title: '我的标题', body: '修改后的正文', tags: ['开发'] } }
+const draft: StudioDraft = { source: { kind: 'x', title: '', ownWork: false, id: '123', url: 'https://x.com/a/status/123', author: 'a', text: 'original', images: [], mode: 'public', warnings: [] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', copy: { summary: '摘要', imageAnalysis: [], title: '我的标题', body: '修改后的正文', tags: ['开发'] } }
 
 async function withFetch(run: () => Promise<void>, fetcher: typeof fetch) {
   const original = globalThis.fetch; globalThis.fetch = fetcher
@@ -126,4 +126,23 @@ test('publication reports exact title/body/topic problems and never rejects unpu
   assert.throws(() => publicationText(edited), /调整后才能导出/); await assert.rejects(buildPublicationBundle(edited), /正文超过/)
   assert.match(studioPublicationProblems({ ...draft.copy, tags: ['#标签'] })[0], /话题.*格式/)
   assert.match(studioPublicationProblems({ ...draft.copy, tags: [] })[0], /话题.*数量不足/)
+})
+
+test('sourceAttribution labels each source kind and omits link-less pasted text', () => {
+  assert.equal(sourceAttribution(draft.source), '来源：@a\nhttps://x.com/a/status/123')
+  assert.equal(sourceAttribution({ ...draft.source, kind: 'github', url: 'https://github.com/a/b', id: 'a-b', title: 'a/b v1', author: 'a' }), '来源：GitHub · a/b v1\nhttps://github.com/a/b')
+  assert.equal(sourceAttribution({ ...draft.source, kind: 'web', url: 'https://blog.example.com/p', id: 'web-1', title: '', author: 'blog.example.com' }), '来源：blog.example.com\nhttps://blog.example.com/p')
+  assert.equal(sourceAttribution({ ...draft.source, kind: 'text', url: '', id: 'text-1', author: '手动提供' }), '')
+  assert.equal(publicationText({ ...draft, source: { ...draft.source, kind: 'text', url: '', id: 'text-1', author: '手动提供' } }), '我的标题\n\n修改后的正文\n\n#开发')
+})
+
+test('referenceAuthor only resolves X handles', () => {
+  assert.equal(referenceAuthor(draft.source), 'a')
+  assert.equal(referenceAuthor({ ...draft.source, kind: 'web', url: 'https://x.com/a/status/123' }), '')
+})
+
+test('own-work sources publish without attribution', () => {
+  const own = { ...draft, source: { ...draft.source, kind: 'github' as const, url: 'https://github.com/a/b', id: 'a-b', title: 'a/b', ownWork: true } }
+  assert.equal(sourceAttribution(own.source), '')
+  assert.equal(publicationText(own), '我的标题\n\n修改后的正文\n\n#开发')
 })
