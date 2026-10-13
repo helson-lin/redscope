@@ -29,6 +29,7 @@ registerHooks({ resolve(specifier, context, next) {
 } })
 const { saveSuggestionAsTopic } = await import('./content-diagnosis-dialog.tsx')
 const { TopicBoard } = await import('./topic-board.tsx')
+const { TopicCreateDialog } = await import('./topic-create-dialog.tsx')
 
 test('saveSuggestionAsTopic records the diagnosed note as the source and trims long titles', async () => {
   assert.equal(await saveSuggestionAsTopic({ id: 'n1', title: '笔记' }, { title: '长'.repeat(120), angle: '角度', pillar: '测评' }), true)
@@ -40,4 +41,15 @@ test('saveSuggestionAsTopic records the diagnosed note as the source and trims l
 
 test('topic board shows a loading placeholder before topics arrive', () => {
   assert.match(renderToStaticMarkup(createElement(TopicBoard)), /正在加载选题/)
+})
+
+test('topic create dialog renders the form only while open and lists content pillars', () => {
+  const noop = () => {}
+  assert.equal(renderToStaticMarkup(createElement(TopicCreateDialog, { open: false, pillars: [], onClose: noop, onCreated: noop })), '')
+  const html = renderToStaticMarkup(createElement(TopicCreateDialog, { open: true, pillars: ['工具测评', '实操教程'], onClose: noop, onCreated: noop }))
+  assert.match(html, /role="dialog"/); assert.match(html, /添加选题/)
+  for (const label of ['选题标题', '内容支柱', '切入角度', '为什么值得做', '加入选题库', '取消']) assert.ok(html.includes(label), label)
+  assert.match(html, /<option value="工具测评">工具测评<\/option>/)
+  assert.doesNotMatch(html, /填写账号画像的内容支柱/)
+  assert.match(renderToStaticMarkup(createElement(TopicCreateDialog, { open: true, pillars: [], onClose: noop, onCreated: noop })), /填写账号画像的内容支柱/)
 })

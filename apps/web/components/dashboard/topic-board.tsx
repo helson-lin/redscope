@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Lightbulb, PenLine, Plus, Trash2 } from "lucide-react";
+import { PenLine, Plus, Trash2 } from "lucide-react";
 import {
   topicStatusLabels,
   topicStatusSchema,
@@ -11,13 +11,13 @@ import {
 } from "@redscope/contracts";
 import { useDashboard } from "@/lib/dashboard/dashboard-context";
 import {
-  createTopic,
   deleteTopic,
   fetchAccountProfile,
   fetchTopics,
   updateTopic,
 } from "@/lib/import-api";
 import { countTopicsByStatus, filterTopics, type TopicFilter } from "@/lib/topics";
+import { TopicCreateDialog } from "@/components/dashboard/topic-create-dialog";
 
 const inputClass =
   "w-full rounded-lg border border-[var(--border-strong)] bg-[var(--card)] px-3 text-sm text-[var(--foreground)] outline-none focus:border-[var(--brand-accent)]/50 focus:ring-2 focus:ring-[var(--brand-accent)]/15";
@@ -29,7 +29,7 @@ const statusTabs: Array<{ key: TopicFilter["status"]; label: string }> = [
 ];
 
 /**
- * 选题库页面：列出、筛选、新建选题，修改状态与支柱，删除选题，并跳转到内容工坊开始创作。
+ * 选题库页面：列出、筛选选题，通过「添加选题」弹窗新建，修改状态与支柱，删除选题，并跳转到内容工坊开始创作。
  * 数据加载失败时显示错误文本；写操作的结果通过 dashboard toast 反馈，失败时回滚。
  */
 export function TopicBoard() {
@@ -38,8 +38,8 @@ export function TopicBoard() {
   const [pillars, setPillars] = useState<string[]>([]);
   const [loadError, setLoadError] = useState("");
   const [filter, setFilter] = useState<TopicFilter>({ status: "active", pillar: null });
-  const [draft, setDraft] = useState({ title: "", angle: "", pillar: "" });
-  const [creating, setCreating] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const closeDialog = useCallback(() => setDialogOpen(false), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -61,24 +61,13 @@ export function TopicBoard() {
     showToast({ title, description: cause instanceof Error ? cause.message : "请稍后重试", status: "error" });
   }
 
-  async function addTopic(event: FormEvent) {
-    event.preventDefault();
-    if (!topics || !draft.title.trim()) return;
-    setCreating(true);
-    try {
-      const { topic, created } = await createTopic({
-        title: draft.title,
-        angle: draft.angle,
-        pillar: draft.pillar || null,
-      });
-      if (created) setTopics([topic, ...topics]);
-      setDraft({ title: "", angle: "", pillar: draft.pillar });
-      showToast({ title: created ? "已加入选题库" : "选题已存在", status: created ? "success" : "info" });
-    } catch (cause) {
-      fail("加入选题失败", cause);
-    } finally {
-      setCreating(false);
+  function onCreated(topic: Topic, created: boolean) {
+    // 新建的选题是「想法」状态；当前筛选看不到它时切回「进行中」，避免加完找不到
+    if (created) {
+      setTopics((current) => (current ? [topic, ...current] : current));
+      setFilter((current) => (filterTopics([topic], current).length ? current : { status: "active", pillar: null }));
     }
+    showToast({ title: created ? "已加入选题库" : "选题已存在", status: created ? "success" : "info" });
   }
 
   async function patch(topic: Topic, update: Partial<Pick<Topic, "status" | "pillar">>) {
@@ -119,62 +108,22 @@ export function TopicBoard() {
 
   return (
     <div className="mx-auto w-full max-w-4xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-[-0.02em]">选题库</h1>
-        <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-          收集 AI 诊断给出的选题建议和你自己的想法，按状态推进，准备好素材后进入内容工坊创作。
-        </p>
-      </div>
-
-      <form onSubmit={addTopic} className="space-y-3 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5">
-        <div className="flex items-center gap-2 text-[var(--foreground)]">
-          <Lightbulb className="size-4" />
-          <h2 className="text-base font-medium">新选题</h2>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_10rem]">
-          <input
-            value={draft.title}
-            maxLength={100}
-            onChange={(event) => setDraft({ ...draft, title: event.target.value })}
-            placeholder="选题标题，例：实测 3 款 AI 选题工具"
-            aria-label="选题标题"
-            className={`${inputClass} h-9`}
-          />
-          <select
-            value={draft.pillar}
-            onChange={(event) => setDraft({ ...draft, pillar: event.target.value })}
-            aria-label="内容支柱"
-            className={`${inputClass} h-9`}
-          >
-            <option value="">未归类</option>
-            {pillars.map((pillar) => (
-              <option key={pillar} value={pillar}>{pillar}</option>
-            ))}
-          </select>
-        </div>
-        <textarea
-          value={draft.angle}
-          maxLength={1000}
-          rows={2}
-          onChange={(event) => setDraft({ ...draft, angle: event.target.value })}
-          placeholder="切入角度（选填）"
-          aria-label="切入角度"
-          className={`${inputClass} resize-y py-2`}
-        />
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-xs text-[var(--muted-foreground)]">
-            {pillars.length ? "与已有选题同名时不会重复加入。" : "在设置页填写账号画像的内容支柱后，可以按支柱归类选题。"}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-[-0.02em]">选题库</h1>
+          <p className="mt-1 text-sm text-[var(--muted-foreground)]">
+            收集 AI 诊断给出的选题建议和你自己的想法，按状态推进，在内容工坊里直接按选题创作。
           </p>
-          <button
-            type="submit"
-            disabled={creating || !draft.title.trim()}
-            className="flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-2 text-sm text-white disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            <Plus className="size-3.5" />
-            {creating ? "加入中…" : "加入选题库"}
-          </button>
         </div>
-      </form>
+        <button
+          type="button"
+          onClick={() => setDialogOpen(true)}
+          className="flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 py-2 text-sm text-white"
+        >
+          <Plus className="size-3.5" />
+          添加选题
+        </button>
+      </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div role="tablist" aria-label="按状态筛选" className="flex flex-wrap gap-1.5">
@@ -217,7 +166,7 @@ export function TopicBoard() {
         <p className="rounded-2xl border border-dashed border-[var(--border-strong)] px-5 py-10 text-center text-sm text-[var(--muted-foreground)]">
           {topics.length
             ? "当前筛选下没有选题。"
-            : "选题库还是空的。可以在上方新建，或在「笔记分析」的 AI 诊断里把选题建议加入选题库。"}
+            : "选题库还是空的。点击「添加选题」新建，或在「笔记分析」的 AI 诊断里把选题建议加入选题库。"}
         </p>
       ) : (
         <ul className="space-y-3">
@@ -233,6 +182,7 @@ export function TopicBoard() {
           ))}
         </ul>
       )}
+      <TopicCreateDialog open={dialogOpen} pillars={pillars} onClose={closeDialog} onCreated={onCreated} />
     </div>
   );
 }
