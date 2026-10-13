@@ -15,7 +15,7 @@ registerHooks({ resolve(specifier, context, next) {
   }
   return next(specifier, context)
 } })
-const { getLatestImport, saveImport, migrate } = await import('./db.ts')
+const { getAccountProfile, getLatestImport, saveImport, migrate, updateAccountProfile } = await import('./db.ts')
 const record = { id: 'report', file_name: 'account.xlsx', file_size: 1, imported_at: '2026-10-13T00:00:00Z', source: 'xiaohongshu-30-day', total_rows: 1, date_start: '2026-10-12', date_end: '2026-10-12', warnings: [] }
 const data = { id: 'report', fileName: 'account.xlsx', fileSize: 1, importedAt: '2026-10-13T00:00:00Z', source: 'xiaohongshu-30-day', sheets: [], metrics: { totalPosts: 13, videoPosts: 3, imagePosts: 0 }, trends: {}, contentItems: [], totalRows: 0, dateRange: null, warnings: [] }
 
@@ -63,7 +63,8 @@ test('migrations add publishing columns and propagate database failure', async (
   calls.length = 0
   responder = () => ({ rows: [], rowCount: 0 })
   await migrate()
-  assert.match(calls.at(-1).sql, /ADD COLUMN IF NOT EXISTS total_posts/)
+  assert.ok(calls.some(({ sql }) => /ADD COLUMN IF NOT EXISTS total_posts/.test(sql)))
+  assert.match(calls.at(-1).sql, /CREATE TABLE IF NOT EXISTS account_profile/)
   responder = () => { throw new Error('migration failed') }
   await assert.rejects(migrate(), /migration failed/)
 })
@@ -78,4 +79,26 @@ test('PostgreSQL DATE values preserve local calendar days in date ranges and tre
   const result = await getLatestImport()
   assert.deepEqual(result.dateRange, { start: '2026-09-13', end: '2026-10-12' })
   assert.equal(result.trends.likes[0].date, '2026-10-12')
+})
+
+test('getAccountProfile maps stored columns and defaults a missing row to an empty profile', async () => {
+  responder = () => ({ rows: [{ positioning: 'AI 工具', audience: '', goal: 'followers', stage: '', content_pillars: ['测评'], persona: '', avoid: '', benchmark_accounts: '', updated_at: '2026-10-13T00:00:00Z' }], rowCount: 1 })
+  assert.deepEqual(await getAccountProfile(), { positioning: 'AI 工具', audience: '', goal: 'followers', stage: '', contentPillars: ['测评'], persona: '', avoid: '', benchmarkAccounts: '', updatedAt: '2026-10-13T00:00:00.000Z' })
+  responder = () => ({ rows: [], rowCount: 0 })
+  assert.deepEqual(await getAccountProfile(), { positioning: '', audience: '', goal: null, stage: '', contentPillars: [], persona: '', avoid: '', benchmarkAccounts: '', updatedAt: null })
+  responder = () => { throw new Error('database unavailable') }
+  await assert.rejects(getAccountProfile(), /database unavailable/)
+})
+
+test('updateAccountProfile merges a partial update into the stored profile and upserts it', async () => {
+  calls.length = 0
+  const stored = { positioning: '旧定位', audience: '学生', goal: null, stage: '', content_pillars: ['测评'], persona: '', avoid: '', benchmark_accounts: '', updated_at: null }
+  responder = (sql, params) => sql.startsWith('INSERT INTO account_profile')
+    ? { rows: [{ ...stored, positioning: params[0], content_pillars: JSON.parse(params[4]), updated_at: '2026-10-13T00:00:00Z' }], rowCount: 1 }
+    : { rows: [stored], rowCount: 1 }
+  const result = await updateAccountProfile({ positioning: '新定位', contentPillars: ['测评', '教程'] })
+  const upsert = calls.find(({ sql }) => sql.startsWith('INSERT INTO account_profile'))
+  assert.deepEqual(upsert.params, ['新定位', '学生', null, '', '["测评","教程"]', '', '', ''])
+  assert.match(upsert.sql, /ON CONFLICT \(id\) DO UPDATE/)
+  assert.deepEqual([result.positioning, result.audience, result.contentPillars], ['新定位', '学生', ['测评', '教程']])
 })

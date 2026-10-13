@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { contentItemSchema, type ContentItem } from '@redscope/contracts'
+import { contentItemSchema, type AccountProfile, type ContentItem } from '@redscope/contracts'
 import { analyzeContentItem, buildAnalyzePrompt } from './analyze.ts'
 
 const now = new Date('2026-10-13T00:00:00Z')
@@ -13,6 +13,10 @@ function note(id: string, views: number): ContentItem {
 }
 
 const items = [note('t', 400), note('a', 100), note('b', 200), note('c', 300), note('viral', 90000)]
+const profile: AccountProfile = {
+  positioning: 'AI 工具测评', audience: '职场新人', goal: 'followers', stage: '', contentPillars: ['工具测评', '效率教程'],
+  persona: '', avoid: '不接医美广告', benchmarkAccounts: '', updatedAt: null,
+}
 
 async function withDeepSeek(reply: unknown, run: (requests: Array<Record<string, unknown>>) => Promise<void>) {
   const originalFetch = globalThis.fetch
@@ -35,28 +39,35 @@ const validReply = {
   topicSuggestions: [{ title: '工具横评' }], tags: ['工具测评', '杂谈'],
 }
 
-test('buildAnalyzePrompt uses median benchmarks and note detail instead of batch averages', () => {
+test('buildAnalyzePrompt uses median benchmarks, profile, goal focus, note detail and pillar tag rules', () => {
   const prompt = buildAnalyzePrompt(items[0], items, {
-    now, noteDetail: { importId: 'd', importedAt: now.toISOString(), metrics: { completionRate: 32, exitRate2s: 41 } },
+    now, profile, noteDetail: { importId: 'd', importedAt: now.toISOString(), metrics: { completionRate: 32, exitRate2s: 41 } },
   })
   assert.match(prompt, /中位数 250/)
   assert.doesNotMatch(prompt, /平均观看/)
+  assert.match(prompt, /定位\/赛道：AI 工具测评/)
+  assert.match(prompt, /账号目标是涨粉/)
   assert.match(prompt, /完播率\(%\)：32/)
-  assert.match(prompt, /tags 给 2-4 个选题类型标签/)
+  assert.match(prompt, /tags 只能从账号内容支柱中选 1-2 个：「工具测评」「效率教程」/)
 })
 
-test('buildAnalyzePrompt degrades gracefully without note detail', () => {
+test('buildAnalyzePrompt degrades gracefully without profile or note detail', () => {
   const prompt = buildAnalyzePrompt(items[0], items, { now })
+  assert.match(prompt, /尚未填写账号画像/)
   assert.match(prompt, /暂无单篇数据明细/)
-  assert.match(prompt, /对比口径：比较当前累计值/)
+  assert.match(prompt, /tags 给 2-4 个选题类型标签/)
+  assert.doesNotMatch(prompt, /账号目标是/)
 })
 
-test('analyzeContentItem sends a low-temperature JSON request', async () => {
+test('analyzeContentItem sends a low-temperature JSON request and constrains tags to pillars', async () => {
   await withDeepSeek(validReply, async (requests) => {
-    const result = await analyzeContentItem(items[0], items, { now })
-    assert.deepEqual(result.tags, ['工具测评', '杂谈'])
+    const result = await analyzeContentItem(items[0], items, { now, profile })
+    assert.deepEqual(result.tags, ['工具测评'])
     assert.equal(requests[0].temperature, 0.2)
     assert.deepEqual(requests[0].response_format, { type: 'json_object' })
+  })
+  await withDeepSeek(validReply, async () => {
+    assert.deepEqual((await analyzeContentItem(items[0], items)).tags, ['工具测评', '杂谈'])
   })
 })
 

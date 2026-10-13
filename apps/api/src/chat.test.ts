@@ -142,21 +142,26 @@ const promptItem = (id: string, views: number, tags: string[] = []) => ({
   coverClickRate: 8, likes: 10, comments: 1, favorites: 5, shares: 1, followersGained: 2, averageWatchSeconds: 0, tags,
 })
 
-test('system prompt carries precomputed account benchmarks and selected-note comparison', () => {
+test('system prompt carries precomputed account benchmarks, selected-note comparison and profile', () => {
   const input = chatRequestSchema.parse({
     messages: [{ role: 'user', content: '这篇怎么样' }],
     contentItems: [promptItem('a', 100, ['教程']), promptItem('b', 200, ['教程']), promptItem('c', 300), promptItem('d', 400)],
     selectedItemIds: ['d'],
   })
-  const prompt = buildSystemPrompt(input, new Date('2026-10-13T00:00:00Z'))
+  const prompt = buildSystemPrompt(input, {
+    positioning: 'AI 工具测评', audience: '', goal: 'engagement', stage: '', contentPillars: ['教程'], persona: '', avoid: '', benchmarkAccounts: '', updatedAt: null,
+  }, new Date('2026-10-13T00:00:00Z'))
+  assert.match(prompt, /定位\/赛道：AI 工具测评/)
+  assert.match(prompt, /账号目标是互动与种草/)
   assert.match(prompt, /- 视频（4 篇）：观看中位数 250/)
   assert.match(prompt, /\[d\] 笔记d \| 视频 \| 发布 30 天/)
   assert.match(prompt, /《笔记d》\n对比口径：比较当前累计值/)
   assert.doesNotMatch(prompt, /"impressions"/)
 })
 
-test('system prompt handles empty accounts', () => {
-  const prompt = buildSystemPrompt(chatRequestSchema.parse({ messages: [{ role: 'user', content: '你好' }] }))
+test('system prompt handles empty accounts and a missing profile', () => {
+  const prompt = buildSystemPrompt(chatRequestSchema.parse({ messages: [{ role: 'user', content: '你好' }] }), null)
+  assert.match(prompt, /尚未填写账号画像/)
   assert.match(prompt, /暂无账号级数据/)
   assert.match(prompt, /暂无已导入内容/)
   assert.match(prompt, /未选择具体视频/)

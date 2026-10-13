@@ -426,4 +426,39 @@ export const appSettingsUpdateSchema = z.object({
 })
 export type AppSettingsUpdate = z.infer<typeof appSettingsUpdateSchema>
 
+// 账号画像：单例，由运营手填，注入到 AI 诊断和对话助手的上下文里。
+// 内容支柱同时作为 AI 打标签的固定标签体系，避免每篇笔记临时起名导致无法跨篇归类。
+export const accountGoalSchema = z.enum(['followers', 'engagement', 'conversion', 'brand'])
+export type AccountGoal = z.infer<typeof accountGoalSchema>
+
+export const accountGoalLabels: Record<AccountGoal, string> = {
+  followers: '涨粉',
+  engagement: '互动与种草',
+  conversion: '引流转化',
+  brand: '品牌曝光',
+}
+
+export const contentPillarSchema = z.string().trim().min(1).max(12)
+
+const accountProfileFields = {
+  positioning: z.string().trim().max(200),
+  audience: z.string().trim().max(200),
+  goal: accountGoalSchema.nullable(),
+  stage: z.string().trim().max(100),
+  contentPillars: z.array(contentPillarSchema).max(6),
+  persona: z.string().trim().max(200),
+  avoid: z.string().trim().max(300),
+  benchmarkAccounts: z.string().trim().max(300),
+}
+
+export const accountProfileSchema = z.object({
+  ...accountProfileFields,
+  updatedAt: z.string().datetime().nullable(),
+})
+export type AccountProfile = z.infer<typeof accountProfileSchema>
+
+export const accountProfileUpdateSchema = z.object(accountProfileFields).partial().strict()
+  .refine((update) => !update.contentPillars || new Set(update.contentPillars).size === update.contentPillars.length, { message: '内容支柱不能重复', path: ['contentPillars'] })
+export type AccountProfileUpdate = z.infer<typeof accountProfileUpdateSchema>
+
 export * from './content-studio.ts'

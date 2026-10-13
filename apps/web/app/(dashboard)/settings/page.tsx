@@ -5,6 +5,7 @@ import { motion } from "motion/react";
 import { Bell, Check, Palette, Send, Type } from "lucide-react";
 import type { AppSettings } from "@redscope/contracts";
 import { Loader } from "@/components/motion/loader";
+import { AccountProfileForm } from "@/components/dashboard/account-profile-form";
 import { SegmentedControl } from "@/components/dashboard/trend-parts";
 import { useDashboard } from "@/lib/dashboard/dashboard-context";
 import { fetchSettings, testWebhook, updateSettings } from "@/lib/import-api";
@@ -159,11 +160,13 @@ export default function SettingsPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-[-0.02em]">设置</h1>
         <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-          调整界面外观，配置数据波动的 Webhook 通知。
+          维护账号画像，调整界面外观，配置数据波动的 Webhook 通知。
         </p>
       </div>
 
       <div className="space-y-6">
+        <AccountProfileForm />
+
         <section className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-5">
           <div className="mb-4 flex items-center gap-2 text-[var(--foreground)]">
             <Palette className="size-4" />

@@ -1,5 +1,6 @@
 import { serve } from "@hono/node-server";
 import {
+  accountProfileUpdateSchema,
   appSettingsUpdateSchema,
   contentItemUpdateSchema,
   xhsImportResultSchema,
@@ -8,7 +9,8 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import { analyzeContentItem } from "./analyze.ts";
-import { studioRoutes } from "./content-studio.ts";
+import { createStudioRoutes } from "./content-studio.ts";
+import { buildStudioAccountContext } from "./studio-context.ts";
 import {
   chatRequestSchema,
   chatWithAccount,
@@ -16,6 +18,7 @@ import {
 } from "./chat.ts";
 import {
   backfillContentItemIds,
+  getAccountProfile,
   getAppSettings,
   getContentItem,
   getContentItemTimeline,
@@ -29,6 +32,7 @@ import {
   pool,
   saveContentItemAnalysis,
   setContentItemAnalysisQueued,
+  updateAccountProfile,
   updateAppSettings,
   updateContentItem,
 } from "./db.ts";
@@ -71,7 +75,18 @@ app.use(
 );
 
 app.use("/api/*", authGuard);
-app.route("/api/studio", studioRoutes);
+app.route(
+  "/api/studio",
+  createStudioRoutes({
+    loadAccountContext: async () => {
+      const [profile, notes] = await Promise.all([
+        getAccountProfile(),
+        getLatestImport("xiaohongshu-note-list"),
+      ]);
+      return buildStudioAccountContext(profile, notes?.contentItems ?? []);
+    },
+  }),
+);
 
 app.get("/api/health", async (context) => {
   await pool.query("SELECT 1");
@@ -105,6 +120,14 @@ app.get("/api/auth/session", (context) => {
   return context.json({ data: { user } });
 });
 
+// 画像只是给 AI 的补充上下文，读取失败不应阻断诊断和对话。
+async function loadProfileForAi() {
+  return getAccountProfile().catch((error) => {
+    console.error("Failed to load account profile", error);
+    return null;
+  });
+}
+
 app.post("/api/chat", async (context) => {
   if (!process.env.DEEPSEEK_API_KEY)
     return context.json({ error: "未配置 DEEPSEEK_API_KEY" }, 400);
@@ -118,7 +141,9 @@ app.post("/api/chat", async (context) => {
 
   try {
     return context.json({
-      data: { content: await chatWithAccount(parsed.data) },
+      data: {
+        content: await chatWithAccount(parsed.data, await loadProfileForAi()),
+      },
     });
   } catch (error) {
     const message =
@@ -139,7 +164,10 @@ app.post("/api/chat/stream", async (context) => {
     );
 
   try {
-    const stream = await chatWithAccountStream(parsed.data);
+    const stream = await chatWithAccountStream(
+      parsed.data,
+      await loadProfileForAi(),
+    );
     return new Response(stream, {
       headers: {
         "Content-Type": "text/event-stream; charset=utf-8",
@@ -393,14 +421,16 @@ app.post(
 
     void (async () => {
       try {
-        const [importItems, growth, noteDetail] = await Promise.all([
+        const [importItems, growth, noteDetail, profile] = await Promise.all([
           getImportContentItems(importId),
           getImportContentGrowth(importId),
           getLatestNoteDetail(itemId),
+          loadProfileForAi(),
         ]);
         const result = await analyzeContentItem(item, importItems, {
           growth: growth ?? undefined,
           noteDetail,
+          profile,
         });
         await saveContentItemAnalysis(importId, itemId, {
           agentAnalysis: {
@@ -476,6 +506,21 @@ app.patch("/api/settings", async (context) => {
       400,
     );
   return context.json({ data: await updateAppSettings(parsed.data) });
+});
+
+app.get("/api/account-profile", async (context) =>
+  context.json({ data: await getAccountProfile() }),
+);
+
+app.patch("/api/account-profile", async (context) => {
+  const body = await context.req.json().catch(() => null);
+  const parsed = accountProfileUpdateSchema.safeParse(body);
+  if (!parsed.success)
+    return context.json(
+      { error: "账号画像格式不正确", details: parsed.error.flatten() },
+      400,
+    );
+  return context.json({ data: await updateAccountProfile(parsed.data) });
 });
 
 app.post("/api/settings/webhook/test", async (context) => {

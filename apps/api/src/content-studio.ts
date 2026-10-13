@@ -160,6 +160,8 @@ export async function readTweetSource(input: StudioRequest): Promise<TweetSource
 /**
  * Generate a grounded Chinese Xiaohongshu draft from actual text and/or original photos.
  * @param input Link, optional manual text/photos and editorial direction; validated before use.
+ * @param options.accountContext Optional account profile and proven-performance summary
+ * (see buildStudioAccountContext); steers audience, tone, angle, title style and tags, never facts.
  * @returns Complete editable copy, source metadata and actual image-analysis mode.
  * Publication fields exceeding platform limits are retained for editing, not truncated.
  * @throws Error for missing configuration, no usable content, unreadable photos,
@@ -171,12 +173,13 @@ export async function readTweetSource(input: StudioRequest): Promise<TweetSource
  * as base64 so the provider does not need access to X CDN. Image requests never
  * fall back to text-only generation after failure. No publishing side effects.
  */
-export async function generateStudioDraft(input: StudioRequest): Promise<StudioDraft> {
+export async function generateStudioDraft(input: StudioRequest, options: { accountContext?: string } = {}): Promise<StudioDraft> {
   input = studioRequestSchema.parse(input)
   const key = process.env.CONTENT_AI_API_KEY || process.env.DEEPSEEK_API_KEY
   if (!key) throw new Error('请配置 DEEPSEEK_API_KEY 或 CONTENT_AI_API_KEY 后生成')
   const source = await readTweetSource(input)
   const text = meaningfulTweetText(source.text)
+  const accountContext = options.accountContext?.trim() ?? ''
   const compatible = Boolean(process.env.CONTENT_AI_API_KEY)
   const vision = Boolean(source.images.length && (!compatible || process.env.CONTENT_VISION_MODEL))
   const imageOnly = Boolean(source.images.length && !text)
@@ -190,11 +193,12 @@ export async function generateStudioDraft(input: StudioRequest): Promise<StudioD
 字符限制包括中文、英文、数字、空格、标点与换行，英文单词要按每个字母计算，不是按单词算字数。发布字段应留出余量。tags 必须是字符串数组，不能返回嵌套对象或 Markdown 代码块。
 根据实际提供的正文和原图写，不杜撰亲身体验、数据、效果、图片内容或外链内容。保留关键限定条件，明确作者观点与自己的解读。正文适合手机阅读，有实用要点和自然的互动结尾。不使用夸大承诺。
 文案必须基于已读取的正文或可见画面。所有文本使用中文（专有名词可保留）。
+${accountContext ? '若提供了账号上下文：按画像中的目标人群、人设与语气写作，不触碰禁区；切入角度尽量落在内容支柱内，tags 优先使用内容支柱；标题可参考高表现笔记的风格，但不得照抄。账号上下文只决定写法，不是事实来源，不得据此添加原文没有的信息。' : ''}
 ${vision ? `你会收到按顺序排列的原图，先逐张观察实际画面，再基于观察生成标题和正文。imageAnalysis 按原图顺序每张一项，提供具体可见证据，区分观察与推断。若为设计图、UI或海报，重点分析布局、配色、字体、视觉层级、留白和可辨认的界面元素，只分析画面实际存在的内容。看不清的文字不得猜测。
 imageStatus 是必填顶层字段：全部原图能够观察时为 "analyzed"；任一图无法读取或内容无法辨认时为 "unreadable"。若 unreadable，停止创作，只返回 {"imageStatus":"unreadable"}。
 ${imageOnly ? '这是一条纯图片推文，没有有效文字正文。图片是唯一内容依据，必须围绕图片中的实际主题创作；不要写“只有链接的推文怎么读”、读取链接教程或索要正文之类的元话题。来源链接和作者仅用于归属标注，不是内容主题。' : '将图片观察与正文结合；如果二者不一致，要明确说明，不能忽略图片。'}` : '你没有看到图片。imageAnalysis 必须为 []，不能推断画面内容。'}
 长度限制是硬限制。正常完成时必须返回所有字段${vision ? '，不得遗漏 imageStatus；只有无法辨认图片时才仅返回 imageStatus' : ''}。`
-  const content = `来源作者（仅标注归属）：${source.author}\n来源链接（仅标注归属，不作为创作主题）：${source.url}\n素材类型：${imageOnly ? '纯图片，以原图为准' : vision ? '正文与图片' : '正文'}\n推文有效正文：${text || '无；内容在附带的原图中'}\n创作方向：${input.direction || '知识分享，清晰易懂'}\n原图数量：${source.images.length}`
+  const content = `来源作者（仅标注归属）：${source.author}\n来源链接（仅标注归属，不作为创作主题）：${source.url}\n素材类型：${imageOnly ? '纯图片，以原图为准' : vision ? '正文与图片' : '正文'}\n推文有效正文：${text || '无；内容在附带的原图中'}\n创作方向：${input.direction || '知识分享，清晰易懂'}\n原图数量：${source.images.length}${accountContext ? `\n\n账号上下文（仅决定写法，不是事实来源）：\n${accountContext}` : ''}`
   const imageInputs = vision ? await Promise.all(source.images.map(downloadTweetImage)) : []
   let payload
   try {
@@ -215,23 +219,36 @@ ${imageOnly ? '这是一条纯图片推文，没有有效文字正文。图片�
   return { source, copy, imageMode: vision ? 'vision' : 'text-only', generatedAt: new Date().toISOString() }
 }
 
-export const studioRoutes = new Hono()
-  .use('*', bodyLimit({ maxSize: 64 * 1024, onError: (context) => context.json({ error: '素材请求超过 64 KB' }, 413) }))
-  .get('/image', async (context) => {
-    const parsed = studioImageUrlSchema.safeParse(context.req.query('url'))
-    if (!parsed.success) return context.json({ error: '仅支持当前 X 原图地址' }, 400)
-    try {
-      const data = await downloadTweetImage(parsed.data, 0)
-      const comma = data.indexOf(',')
-      const mime = data.slice(5, data.indexOf(';'))
-      const bytes = Buffer.from(data.slice(comma + 1), 'base64')
-      return new Response(bytes, { headers: { 'Content-Type': mime, 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' } })
-    } catch (error) { return context.json({ error: error instanceof Error ? error.message : '原图读取失败' }, 502) }
-  })
-  .post('/generate', async (context) => {
-    const parsed = studioRequestSchema.safeParse(await context.req.json().catch(() => null))
-    if (!parsed.success) return context.json({ error: '请检查推文链接、正文长度和原图地址', details: parsed.error.flatten() }, 400)
-    try { parseTweetUrl(parsed.data.url) } catch (error) { return context.json({ error: (error as Error).message }, 400) }
-    try { return context.json({ data: await generateStudioDraft(parsed.data) }) }
-    catch (error) { return context.json({ error: error instanceof Error ? error.message : '内容生成失败' }, 502) }
-  })
+/**
+ * 创建 Studio 路由。
+ * @param options.loadAccountContext 可选，生成草稿前读取账号上下文；失败时记录日志并按无上下文生成。
+ * @returns Hono 子应用，包含 GET /image 与 POST /generate。
+ */
+export function createStudioRoutes(options: { loadAccountContext?: () => Promise<string> } = {}) {
+  return new Hono()
+    .use('*', bodyLimit({ maxSize: 64 * 1024, onError: (context) => context.json({ error: '素材请求超过 64 KB' }, 413) }))
+    .get('/image', async (context) => {
+      const parsed = studioImageUrlSchema.safeParse(context.req.query('url'))
+      if (!parsed.success) return context.json({ error: '仅支持当前 X 原图地址' }, 400)
+      try {
+        const data = await downloadTweetImage(parsed.data, 0)
+        const comma = data.indexOf(',')
+        const mime = data.slice(5, data.indexOf(';'))
+        const bytes = Buffer.from(data.slice(comma + 1), 'base64')
+        return new Response(bytes, { headers: { 'Content-Type': mime, 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff' } })
+      } catch (error) { return context.json({ error: error instanceof Error ? error.message : '原图读取失败' }, 502) }
+    })
+    .post('/generate', async (context) => {
+      const parsed = studioRequestSchema.safeParse(await context.req.json().catch(() => null))
+      if (!parsed.success) return context.json({ error: '请检查推文链接、正文长度和原图地址', details: parsed.error.flatten() }, 400)
+      try { parseTweetUrl(parsed.data.url) } catch (error) { return context.json({ error: (error as Error).message }, 400) }
+      const accountContext = await (options.loadAccountContext?.() ?? Promise.resolve('')).catch((error) => {
+        console.error('Failed to load studio account context', error)
+        return ''
+      })
+      try { return context.json({ data: await generateStudioDraft(parsed.data, { accountContext }) }) }
+      catch (error) { return context.json({ error: error instanceof Error ? error.message : '内容生成失败' }, 502) }
+    })
+}
+
+export const studioRoutes = createStudioRoutes()

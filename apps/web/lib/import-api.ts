@@ -1,4 +1,4 @@
-import { appSettingsSchema, type AppSettingsUpdate, contentItemGrowthListSchema, contentItemSchema, contentItemSnapshotListSchema, importSummaryListSchema, noteDetailSummarySchema, type ContentItem, type ContentItemUpdate, xhsConnectionSchema, xhsImportResultSchema, xhsLoginAttemptSchema, type XhsImportResult } from '@redscope/contracts'
+import { accountProfileSchema, type AccountProfileUpdate, appSettingsSchema, type AppSettingsUpdate, contentItemGrowthListSchema, contentItemSchema, contentItemSnapshotListSchema, importSummaryListSchema, noteDetailSummarySchema, type ContentItem, type ContentItemUpdate, xhsConnectionSchema, xhsImportResultSchema, xhsLoginAttemptSchema, type XhsImportResult } from '@redscope/contracts'
 
 type ImportResponse = {
   data: XhsImportResult
@@ -243,4 +243,31 @@ export async function testWebhook(webhookUrl: string) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ webhookUrl }),
   }))
+}
+
+/**
+ * 读取账号画像。
+ * @returns 已校验的账号画像；尚未填写时各字段为空、updatedAt 为 null。
+ * @throws Error 请求失败（带服务端错误信息）或响应格式不符时。
+ */
+export async function fetchAccountProfile() {
+  const response = await parseResponse(await fetch('/api/account-profile'))
+  const body = await response.json() as { data: unknown }
+  return accountProfileSchema.parse(body.data)
+}
+
+/**
+ * 部分更新账号画像，未提供的字段保持原值。
+ * @param update 要修改的字段。
+ * @returns 更新后的完整账号画像。
+ * @throws Error 校验失败、请求失败（带服务端错误信息）或响应格式不符时。
+ */
+export async function updateAccountProfile(update: AccountProfileUpdate) {
+  const response = await parseResponse(await fetch('/api/account-profile', {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(update),
+  }))
+  const body = await response.json() as { data: unknown }
+  return accountProfileSchema.parse(body.data)
 }

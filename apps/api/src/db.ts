@@ -4,7 +4,7 @@ import { Pool, type PoolClient } from 'pg'
 import { buildContentItemId, contentGrowthWindows } from '@redscope/contracts'
 import { mergeAccountImports } from './account-imports.ts'
 import { buildContentItemGrowth, type GrowthSnapshot } from './content-growth.ts'
-import type { AppSettings, AppSettingsUpdate, ContentItem, ContentItemGrowth, ContentItemSnapshot, ContentItemUpdate, ImportSummary, MetricKey, NoteDetailSeriesMetricKey, NoteDetailSummary, StoredFile, XhsImportResult, XhsSyncFileResult, XhsSyncRun } from '@redscope/contracts'
+import type { AccountProfile, AccountProfileUpdate, AppSettings, AppSettingsUpdate, ContentItem, ContentItemGrowth, ContentItemSnapshot, ContentItemUpdate, ImportSummary, MetricKey, NoteDetailSeriesMetricKey, NoteDetailSummary, StoredFile, XhsImportResult, XhsSyncFileResult, XhsSyncRun } from '@redscope/contracts'
 
 const connectionString = process.env.DATABASE_URL ?? 'postgres://redscope:redscope@localhost:5432/redscope'
 
@@ -12,7 +12,7 @@ export const pool = new Pool({ connectionString, max: 10 })
 
 /** Apply idempotent schema migrations; takes no parameters, returns void, and throws on file or SQL errors. */
 export async function migrate() {
-  for (const name of ['001_init.sql', '002_object_storage.sql', '003_content_items.sql', '004_content_item_editing.sql', '005_content_items_source_item_id_index.sql', '006_content_items_tags.sql', '007_content_item_tags_table.sql', '008_content_items_agent_error.sql', '009_content_item_profiles.sql', '010_note_detail.sql', '011_xhs_sync.sql', '012_account_overview_metrics.sql', '013_app_settings.sql', '014_app_settings_theme.sql', '015_account_publish_metrics.sql']) {
+  for (const name of ['001_init.sql', '002_object_storage.sql', '003_content_items.sql', '004_content_item_editing.sql', '005_content_items_source_item_id_index.sql', '006_content_items_tags.sql', '007_content_item_tags_table.sql', '008_content_items_agent_error.sql', '009_content_item_profiles.sql', '010_note_detail.sql', '011_xhs_sync.sql', '012_account_overview_metrics.sql', '013_app_settings.sql', '014_app_settings_theme.sql', '015_account_publish_metrics.sql', '016_account_profile.sql']) {
     const migrationUrl = new URL(`../migrations/${name}`, import.meta.url)
     const sql = await readFile(fileURLToPath(migrationUrl), 'utf8')
     await pool.query(sql)
@@ -718,4 +718,51 @@ export async function updateAppSettings(update: AppSettingsUpdate): Promise<AppS
     [next.theme, next.fontScale, next.webhookEnabled, next.webhookType, next.webhookUrl, next.fluctuationThresholdPercent],
   )
   return mapAppSettings(result.rows[0])
+}
+
+function mapAccountProfile(row: Record<string, unknown>): AccountProfile {
+  return {
+    positioning: String(row.positioning ?? ''),
+    audience: String(row.audience ?? ''),
+    goal: (row.goal ?? null) as AccountProfile['goal'],
+    stage: String(row.stage ?? ''),
+    contentPillars: (row.content_pillars ?? []) as string[],
+    persona: String(row.persona ?? ''),
+    avoid: String(row.avoid ?? ''),
+    benchmarkAccounts: String(row.benchmark_accounts ?? ''),
+    updatedAt: row.updated_at ? new Date(row.updated_at as Date | string).toISOString() : null,
+  }
+}
+
+/**
+ * 读取账号画像（单例）。
+ * @returns 账号画像；尚未填写时返回各字段为空的默认画像（updatedAt 为 null）。
+ * @throws 数据库查询失败时抛出原始错误。
+ */
+export async function getAccountProfile(): Promise<AccountProfile> {
+  const result = await pool.query('SELECT * FROM account_profile WHERE id = 1')
+  return mapAccountProfile(result.rows[0] ?? {})
+}
+
+/**
+ * 部分更新账号画像，未提供的字段保持原值。
+ * @param update 已通过 accountProfileUpdateSchema 校验的字段。
+ * @returns 更新后的完整画像。
+ * @throws 数据库写入失败时抛出原始错误。
+ * @remarks 行不存在时会自动插入（兼容未跑迁移种子数据的库）。
+ */
+export async function updateAccountProfile(update: AccountProfileUpdate): Promise<AccountProfile> {
+  const { updatedAt: _updatedAt, ...current } = await getAccountProfile()
+  const next = { ...current, ...update }
+  const result = await pool.query(
+    `INSERT INTO account_profile (id, positioning, audience, goal, stage, content_pillars, persona, avoid, benchmark_accounts, updated_at)
+     VALUES (1, $1, $2, $3, $4, $5::jsonb, $6, $7, $8, NOW())
+     ON CONFLICT (id) DO UPDATE SET
+       positioning = EXCLUDED.positioning, audience = EXCLUDED.audience, goal = EXCLUDED.goal, stage = EXCLUDED.stage,
+       content_pillars = EXCLUDED.content_pillars, persona = EXCLUDED.persona, avoid = EXCLUDED.avoid,
+       benchmark_accounts = EXCLUDED.benchmark_accounts, updated_at = NOW()
+     RETURNING *`,
+    [next.positioning, next.audience, next.goal, next.stage, JSON.stringify(next.contentPillars), next.persona, next.avoid, next.benchmarkAccounts],
+  )
+  return mapAccountProfile(result.rows[0])
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { studioRequestSchema, tweetSourceSchema } from '@redscope/contracts'
-import { generateStudioDraft, parseTweetUrl, readTweetSource, studioRoutes } from './content-studio.ts'
+import { createStudioRoutes, generateStudioDraft, parseTweetUrl, readTweetSource, studioRoutes } from './content-studio.ts'
 
 const url = 'https://x.com/example/status/1234567890123456789'
 const photo = 'https://pbs.twimg.com/media/example.jpg'
@@ -339,4 +339,44 @@ test('image proxy accepts only fixed X media and returns verified image bytes wi
     const response = await studioRoutes.request(`/image?url=${encodeURIComponent(photo)}`)
     assert.equal(response.status, 502); assert.match((await response.json()).error, /HTTP 403/)
   }, async () => { throw new Error('must not call model') }, {}, async () => new Response('forbidden', { status: 403 }))
+})
+
+test('account context steers generation as writing guidance, not as a fact source', async () => {
+  await mockProvider(async () => {
+    await generateStudioDraft(studioRequestSchema.parse({ url, text: '原文' }), { accountContext: '账号画像：\n- 定位/赛道：AI 内容生产工具' })
+  }, async (_request, init) => {
+    const body = JSON.parse(String(init?.body))
+    assert.match(body.messages[0].content, /tags 优先使用内容支柱/)
+    assert.match(body.messages[1].content, /账号上下文（仅决定写法，不是事实来源）：\n账号画像：\n- 定位\/赛道：AI 内容生产工具/)
+    return completion(copy)
+  }, { DEEPSEEK_API_KEY: 'test' })
+  await mockProvider(async () => {
+    await generateStudioDraft(studioRequestSchema.parse({ url, text: '原文' }), { accountContext: '  ' })
+  }, async (_request, init) => {
+    const body = JSON.parse(String(init?.body))
+    assert.doesNotMatch(body.messages[0].content, /账号上下文/)
+    assert.doesNotMatch(body.messages[1].content, /账号上下文/)
+    return completion(copy)
+  }, { DEEPSEEK_API_KEY: 'test' })
+})
+
+test('studio routes load account context and fall back to none when loading fails', async () => {
+  for (const [loader, expected] of [
+    [async () => '账号画像：测试画像', /测试画像/],
+    [async () => { throw new Error('db down') }, null],
+  ] as const) {
+    const routes = createStudioRoutes({ loadAccountContext: loader })
+    const originalError = console.error
+    console.error = () => {}
+    try {
+      await mockProvider(async () => {
+        assert.equal((await routes.request('/generate', { method: 'POST', body: JSON.stringify({ url, text: '原文' }) })).status, 200)
+      }, async (_request, init) => {
+        const user = JSON.parse(String(init?.body)).messages[1].content
+        if (expected) assert.match(user, expected)
+        else assert.doesNotMatch(user, /账号上下文/)
+        return completion(copy)
+      }, { DEEPSEEK_API_KEY: 'test' })
+    } finally { console.error = originalError }
+  }
 })
