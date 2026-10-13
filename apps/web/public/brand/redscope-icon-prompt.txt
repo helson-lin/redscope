@@ -1,0 +1,3 @@
+Generated with the built-in image_gen tool from redscope-logo.png.
+
+Edit the supplied RedScope logo into a standalone icon asset for a collapsed sidebar. Remove the entire RedScope wordmark on the right. Preserve exactly the existing coral red R symbol on the left, including its observation window and circular dot, the negative-space rising trend line, silhouette, proportions, rounded corners and color. Do not redesign it. Center that single symbol on a square truly transparent canvas, with tight but sufficient equal padding of approximately 8 percent on all sides. No text, no other shapes, no background, no shadow, no mockup. Crisp edges suitable for display at 32px.

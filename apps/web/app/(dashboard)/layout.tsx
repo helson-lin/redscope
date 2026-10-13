@@ -40,6 +40,12 @@ import type { XhsSyncRun } from "@redscope/contracts";
 // 每个菜单模块是独立路由（app/(dashboard)/*/page.tsx），这个布局在同一分组的路由间共享、不会重新挂载，
 // 因此把导入/账号/内容等跨页面状态放在这里，通过 DashboardContext 下发。刷新页面时 Next.js
 // 按当前 URL 直接渲染对应的 page，不会像原来的单页 state 那样跳回默认标签。
+/**
+ * Provide shared dashboard state and reload persisted reports after imports.
+ * @param children Active dashboard route content.
+ * @returns Authenticated layout or session loading state.
+ * Side effects include fetching reports, routing unauthenticated users, and saving imports.
+ */
 export default function DashboardLayout({
   children,
 }: {
@@ -217,7 +223,10 @@ export default function DashboardLayout({
       setImported(persisted);
       if (persisted.source === "xiaohongshu-note-list")
         setContentData(persisted);
-      if (persisted.source === "xiaohongshu-30-day") setAccountData(persisted);
+      if (persisted.source === "xiaohongshu-30-day") {
+        setAccountData(persisted);
+        await loadLatest();
+      }
       setPhase("done");
       showToast({
         title: "数据导入完成",
@@ -231,7 +240,7 @@ export default function DashboardLayout({
     } finally {
       setSaving(false);
     }
-  }, [draft, selectedFile, selectedNoteItemId, showToast]);
+  }, [draft, selectedFile, selectedNoteItemId, showToast, loadLatest]);
 
   const handleContentUpdated = useCallback(
     (updated: ContentItem) => {

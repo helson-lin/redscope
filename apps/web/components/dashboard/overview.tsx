@@ -22,10 +22,19 @@ const kpis: Array<{ key: MetricKey; icon: typeof Eye }> = [
   { key: 'shares', icon: Share2 },
   { key: 'unfollows', icon: UserMinus },
   { key: 'profileVisitors', icon: UserRound },
+  { key: 'totalPosts', icon: UploadCloud },
+  { key: 'videoPosts', icon: Play },
+  { key: 'imagePosts', icon: UploadCloud },
   { key: 'averageWatchSeconds', icon: Clock3 },
   { key: 'totalWatchSeconds', icon: Clock3 },
 ]
 
+/**
+ * Render available account metrics and trends with optional note publication markers.
+ * @param props Account snapshot, optional content snapshot, and import navigation callback.
+ * @returns Overview charts or the empty state when account data is absent.
+ * Interactions update local chart selection and may invoke onImport; no data is persisted.
+ */
 export function Overview({ data, content, onImport }: { data: XhsImportResult | null; content?: XhsImportResult | null; onImport: () => void }) {
   const [range, setRange] = useState<TrendRange>(30)
   const [chartMetric, setChartMetric] = useState<MetricKey>('views')

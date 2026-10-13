@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { Pool, type PoolClient } from 'pg'
 import { buildContentItemId, contentGrowthWindows } from '@redscope/contracts'
+import { mergeAccountImports } from './account-imports.ts'
 import { buildContentItemGrowth, type GrowthSnapshot } from './content-growth.ts'
 import type { AppSettings, AppSettingsUpdate, ContentItem, ContentItemGrowth, ContentItemSnapshot, ContentItemUpdate, ImportSummary, MetricKey, NoteDetailSeriesMetricKey, NoteDetailSummary, StoredFile, XhsImportResult, XhsSyncFileResult, XhsSyncRun } from '@redscope/contracts'
 
@@ -9,8 +10,9 @@ const connectionString = process.env.DATABASE_URL ?? 'postgres://redscope:redsco
 
 export const pool = new Pool({ connectionString, max: 10 })
 
+/** Apply idempotent schema migrations; takes no parameters, returns void, and throws on file or SQL errors. */
 export async function migrate() {
-  for (const name of ['001_init.sql', '002_object_storage.sql', '003_content_items.sql', '004_content_item_editing.sql', '005_content_items_source_item_id_index.sql', '006_content_items_tags.sql', '007_content_item_tags_table.sql', '008_content_items_agent_error.sql', '009_content_item_profiles.sql', '010_note_detail.sql', '011_xhs_sync.sql', '012_account_overview_metrics.sql', '013_app_settings.sql', '014_app_settings_theme.sql']) {
+  for (const name of ['001_init.sql', '002_object_storage.sql', '003_content_items.sql', '004_content_item_editing.sql', '005_content_items_source_item_id_index.sql', '006_content_items_tags.sql', '007_content_item_tags_table.sql', '008_content_items_agent_error.sql', '009_content_item_profiles.sql', '010_note_detail.sql', '011_xhs_sync.sql', '012_account_overview_metrics.sql', '013_app_settings.sql', '014_app_settings_theme.sql', '015_account_publish_metrics.sql']) {
     const migrationUrl = new URL(`../migrations/${name}`, import.meta.url)
     const sql = await readFile(fileURLToPath(migrationUrl), 'utf8')
     await pool.query(sql)
@@ -34,6 +36,12 @@ async function transaction<T>(callback: (client: PoolClient) => Promise<T>) {
 
 export type ImportOrigin = 'manual' | 'xhs-sync'
 
+/**
+ * Persist or replace a normalized import and its metrics in one transaction.
+ * @param data Parsed report, including optional stored-file metadata.
+ * @param meta Import origin and content hash for deduplication.
+ * @returns Resolves after commit; database errors throw and roll back all writes.
+ */
 export async function saveImport(data: XhsImportResult, meta: { origin: ImportOrigin; contentSha256: string }) {
   await transaction(async (client) => {
     await client.query(
@@ -63,9 +71,9 @@ export async function saveImport(data: XhsImportResult, meta: { origin: ImportOr
     await client.query(
       `INSERT INTO import_metrics (
          import_id, impressions, views, cover_click_rate, average_watch_seconds, total_watch_seconds, completion_rate,
-         likes, comments, favorites, shares, net_followers, new_followers, unfollows, profile_visitors
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
-      [data.id, data.metrics.impressions ?? null, data.metrics.views ?? null, data.metrics.coverClickRate ?? null, data.metrics.averageWatchSeconds ?? null, data.metrics.totalWatchSeconds ?? null, data.metrics.completionRate ?? null, data.metrics.likes ?? null, data.metrics.comments ?? null, data.metrics.favorites ?? null, data.metrics.shares ?? null, data.metrics.netFollowers ?? null, data.metrics.newFollowers ?? null, data.metrics.unfollows ?? null, data.metrics.profileVisitors ?? null],
+         likes, comments, favorites, shares, net_followers, new_followers, unfollows, profile_visitors, total_posts, video_posts, image_posts
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+      [data.id, data.metrics.impressions ?? null, data.metrics.views ?? null, data.metrics.coverClickRate ?? null, data.metrics.averageWatchSeconds ?? null, data.metrics.totalWatchSeconds ?? null, data.metrics.completionRate ?? null, data.metrics.likes ?? null, data.metrics.comments ?? null, data.metrics.favorites ?? null, data.metrics.shares ?? null, data.metrics.netFollowers ?? null, data.metrics.newFollowers ?? null, data.metrics.unfollows ?? null, data.metrics.profileVisitors ?? null, data.metrics.totalPosts ?? null, data.metrics.videoPosts ?? null, data.metrics.imagePosts ?? null],
     )
 
     await client.query('DELETE FROM import_trend_points WHERE import_id = $1', [data.id])
@@ -108,7 +116,7 @@ export async function saveImport(data: XhsImportResult, meta: { origin: ImportOr
           import_id, source_item_id, impressions, views, cover_click_rate, average_watch_seconds,
           completion_rate, exit_rate_2s, followers_gained, impressions_fan_share, views_fan_share,
           cover_click_rate_fan_share, average_watch_seconds_fan_share, completion_rate_fan_share, exit_rate_2s_fan_share
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
         [
           data.id, data.noteDetail.sourceItemId,
           m.impressions ?? null, m.views ?? null, m.coverClickRate ?? null, m.averageWatchSeconds ?? null,
@@ -258,7 +266,7 @@ export async function getLatestNoteDetail(sourceItemId: string): Promise<NoteDet
 
 function isoDate(value: Date | string | null) {
   if (!value) return null
-  if (value instanceof Date) return value.toISOString().slice(0, 10)
+  if (value instanceof Date) return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`
   return String(value).slice(0, 10)
 }
 
@@ -413,13 +421,34 @@ export async function markContentItemAnalysisFailed(importId: string, itemId: st
   )
 }
 
+/**
+ * Read the latest import, combining complementary account reports for its date range.
+ * @param source Optional report source; omitted reads the latest individual import.
+ * @returns Latest normalized snapshot, or null when no matching import exists.
+ * @throws Database errors; performs read-only queries.
+ */
 export async function getLatestImport(source?: XhsImportResult['source']): Promise<XhsImportResult | null> {
   const importResult = source
     ? await pool.query('SELECT * FROM imports WHERE source = $1 ORDER BY imported_at DESC LIMIT 1', [source])
     : await pool.query('SELECT * FROM imports ORDER BY imported_at DESC LIMIT 1')
   if (!importResult.rowCount) return null
   const record = importResult.rows[0]
+  if (source === 'xiaohongshu-30-day') {
+    const reports = await pool.query(
+      `SELECT DISTINCT ON (s.name) i.* FROM imports i
+       JOIN imported_sheets s ON s.import_id = i.id
+       WHERE i.source = $1 AND i.date_start IS NOT DISTINCT FROM $2::date
+         AND i.date_end IS NOT DISTINCT FROM $3::date
+         AND s.name IN ('账号总体观看数据', '账号总体互动数据', '账号总体涨粉数据', '账号总体发布数据')
+       ORDER BY s.name, i.imported_at DESC, i.id DESC`,
+      [source, record.date_start, record.date_end],
+    )
+    return mergeAccountImports(await Promise.all((reports.rowCount ? reports.rows : [record]).map(loadImportRecord)))
+  }
+  return loadImportRecord(record)
+}
 
+async function loadImportRecord(record: Record<string, any>): Promise<XhsImportResult> {
   const [metricsResult, trendsResult, sheetsResult, contentItemsResult, noteDetailMetricsResult, noteDetailSeriesResult] = await Promise.all([
     pool.query('SELECT * FROM import_metrics WHERE import_id = $1', [record.id]),
     pool.query('SELECT metric, occurred_on, value, raw_value FROM import_trend_points WHERE import_id = $1 ORDER BY occurred_on ASC', [record.id]),
@@ -453,6 +482,9 @@ export async function getLatestImport(source?: XhsImportResult['source']): Promi
   if (metricRow.new_followers != null) metrics.newFollowers = Number(metricRow.new_followers)
   if (metricRow.unfollows != null) metrics.unfollows = Number(metricRow.unfollows)
   if (metricRow.profile_visitors != null) metrics.profileVisitors = Number(metricRow.profile_visitors)
+  if (metricRow.total_posts != null) metrics.totalPosts = Number(metricRow.total_posts)
+  if (metricRow.video_posts != null) metrics.videoPosts = Number(metricRow.video_posts)
+  if (metricRow.image_posts != null) metrics.imagePosts = Number(metricRow.image_posts)
 
   const storedFile = record.object_key ? {
     bucket: record.object_bucket,

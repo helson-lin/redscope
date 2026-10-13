@@ -18,6 +18,7 @@ export const navigation: NavGroup[] = [
     label: "工作台",
     items: [
       { label: "AI 助手", href: "/", icon: Sparkles },
+      { label: "内容工坊", href: "/studio", icon: Sparkles },
       { label: "数据概览", href: "/overview", icon: LayoutDashboard },
       { label: "趋势分析", href: "/trends", icon: BarChart3 },
       { label: "笔记分析", href: "/content", icon: FileText },

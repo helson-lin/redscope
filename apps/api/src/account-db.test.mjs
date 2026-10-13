@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { registerHooks } from 'node:module'
+
+const calls = []
+let responder = () => ({ rows: [], rowCount: 0 })
+const query = async (sql, params) => { calls.push({ sql, params }); return responder(sql, params) }
+globalThis.__accountTestPool = class {
+  query = query
+  async connect() { return { query, release() { calls.push({ sql: 'RELEASE' }) } } }
+}
+registerHooks({ resolve(specifier, context, next) {
+  if (specifier === 'pg' && context.parentURL?.endsWith('/db.ts')) {
+    return { url: 'data:text/javascript,export const Pool=globalThis.__accountTestPool', shortCircuit: true }
+  }
+  return next(specifier, context)
+} })
+const { getLatestImport, saveImport, migrate } = await import('./db.ts')
+const record = { id: 'report', file_name: 'account.xlsx', file_size: 1, imported_at: '2026-10-13T00:00:00Z', source: 'xiaohongshu-30-day', total_rows: 1, date_start: '2026-10-12', date_end: '2026-10-12', warnings: [] }
+const data = { id: 'report', fileName: 'account.xlsx', fileSize: 1, importedAt: '2026-10-13T00:00:00Z', source: 'xiaohongshu-30-day', sheets: [], metrics: { totalPosts: 13, videoPosts: 3, imagePosts: 0 }, trends: {}, contentItems: [], totalRows: 0, dateRange: null, warnings: [] }
+
+test('latest account snapshot merges reports, reads publishing columns, and bounds the date range', async () => {
+  calls.length = 0
+  responder = (sql, params) => {
+    if (sql.startsWith('SELECT * FROM imports')) return { rows: [record], rowCount: 1 }
+    if (sql.includes('DISTINCT ON')) return { rows: [record, { ...record, id: 'interaction' }], rowCount: 2 }
+    if (sql.includes('FROM import_metrics')) return { rows: [params[0] === 'report' ? { total_posts: 13, video_posts: 3, image_posts: 0 } : { likes: 73 }], rowCount: 1 }
+    if (sql.includes('FROM imported_sheets')) return { rows: [{ name: params[0] === 'report' ? '账号总体发布数据' : '账号总体互动数据', headers: ['指标', '数值'], rows: [], valid_rows: 0, issue_rows: 0 }], rowCount: 1 }
+    return { rows: [], rowCount: 0 }
+  }
+  assert.deepEqual((await getLatestImport('xiaohongshu-30-day')).metrics, { totalPosts: 13, videoPosts: 3, imagePosts: 0, likes: 73 })
+  assert.deepEqual(calls.find(({ sql }) => sql.includes('DISTINCT ON')).params, ['xiaohongshu-30-day', '2026-10-12', '2026-10-12'])
+})
+
+test('latest import handles no records and propagates database errors', async () => {
+  responder = () => ({ rows: [], rowCount: 0 })
+  assert.equal(await getLatestImport(), null)
+  responder = () => { throw new Error('database unavailable') }
+  await assert.rejects(getLatestImport('xiaohongshu-30-day'), /database unavailable/)
+})
+
+test('saveImport persists publishing metrics including zero, and nullable omitted metrics', async () => {
+  responder = () => ({ rows: [], rowCount: 0 })
+  for (const metrics of [data.metrics, {}]) {
+    calls.length = 0
+    await saveImport({ ...data, metrics }, { origin: 'manual', contentSha256: 'hash' })
+    const insert = calls.find(({ sql }) => sql.includes('INSERT INTO import_metrics'))
+    assert.deepEqual(insert.params.slice(-3), metrics === data.metrics ? [13, 3, 0] : [null, null, null])
+    assert.ok(calls.some(({ sql }) => sql === 'COMMIT'))
+  }
+})
+
+test('saveImport rolls back and releases its connection on write failure', async () => {
+  calls.length = 0
+  responder = (sql) => { if (sql.includes('INSERT INTO import_metrics')) throw new Error('write failed'); return { rows: [], rowCount: 0 } }
+  await assert.rejects(saveImport(data, { origin: 'manual', contentSha256: 'hash' }), /write failed/)
+  assert.ok(calls.some(({ sql }) => sql === 'ROLLBACK'))
+  assert.equal(calls.at(-1).sql, 'RELEASE')
+  assert.ok(!calls.some(({ sql }) => sql === 'COMMIT'))
+})
+
+test('migrations add publishing columns and propagate database failure', async () => {
+  calls.length = 0
+  responder = () => ({ rows: [], rowCount: 0 })
+  await migrate()
+  assert.match(calls.at(-1).sql, /ADD COLUMN IF NOT EXISTS total_posts/)
+  responder = () => { throw new Error('migration failed') }
+  await assert.rejects(migrate(), /migration failed/)
+})
+
+
+test('PostgreSQL DATE values preserve local calendar days in date ranges and trends', async () => {
+  responder = (sql) => {
+    if (sql.startsWith('SELECT * FROM imports')) return { rows: [{ ...record, date_start: new Date(2026, 8, 13), date_end: new Date(2026, 9, 12) }], rowCount: 1 }
+    if (sql.includes('FROM import_trend_points')) return { rows: [{ metric: 'likes', occurred_on: new Date(2026, 9, 12), value: 11, raw_value: '11' }], rowCount: 1 }
+    return { rows: [], rowCount: 0 }
+  }
+  const result = await getLatestImport()
+  assert.deepEqual(result.dateRange, { start: '2026-09-13', end: '2026-10-12' })
+  assert.equal(result.trends.likes[0].date, '2026-10-12')
+})

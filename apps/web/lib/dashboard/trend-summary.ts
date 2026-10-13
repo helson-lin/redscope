@@ -26,6 +26,9 @@ export const trendMetrics: Array<{ key: MetricKey; label: string; kind: MetricKi
   { key: 'newFollowers', label: '新增关注', kind: 'count' },
   { key: 'unfollows', label: '取消关注', kind: 'count' },
   { key: 'profileVisitors', label: '主页访客', kind: 'count' },
+  { key: 'totalPosts', label: '总发布', kind: 'count' },
+  { key: 'videoPosts', label: '发布视频', kind: 'count' },
+  { key: 'imagePosts', label: '发布图文', kind: 'count' },
 ]
 
 export function trendMetricOf(key: MetricKey) {

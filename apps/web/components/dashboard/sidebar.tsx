@@ -2,6 +2,12 @@ import Link from "next/link";
 import { ChevronLeft, CircleHelp, Menu, Search, Settings2 } from "lucide-react";
 import { navigation } from "@/lib/dashboard/navigation";
 
+/**
+ * 渲染导航侧栏，展开时展示完整品牌，收起时展示独立图标。
+ * @param props 当前导航、折叠状态、导入状态及折叠和搜索回调。
+ * @returns 侧栏 React 元素。
+ * @remarks 点击折叠或搜索按钮时调用对应回调；渲染本身无副作用。
+ */
 export function Sidebar({
   active,
   collapsed,
@@ -24,17 +30,12 @@ export function Sidebar({
       >
         <div className="flex items-center gap-2.5 overflow-hidden">
           <img
-            src="/logo.png"
-            alt="RedScope logo"
-            className="size-7 shrink-0 object-contain"
+            src={collapsed ? "/brand/redscope-icon.png" : "/brand/redscope-logo.png"}
+            alt="RedScope"
+            width={collapsed ? 32 : 180}
+            height={collapsed ? 32 : 60}
+            className={collapsed ? "size-8 shrink-0 object-contain" : "h-10 w-[180px] shrink-0 object-contain"}
           />
-          {!collapsed && (
-            <div>
-              <p className="text-base font-semibold tracking-[-0.02em]">
-                RedScope
-              </p>
-            </div>
-          )}
         </div>
         {!collapsed && (
           <button

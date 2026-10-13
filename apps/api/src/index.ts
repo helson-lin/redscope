@@ -8,6 +8,7 @@ import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import { analyzeContentItem } from "./analyze.ts";
+import { studioRoutes } from "./content-studio.ts";
 import {
   chatRequestSchema,
   chatWithAccount,
@@ -70,6 +71,7 @@ app.use(
 );
 
 app.use("/api/*", authGuard);
+app.route("/api/studio", studioRoutes);
 
 app.get("/api/health", async (context) => {
   await pool.query("SELECT 1");

@@ -15,6 +15,9 @@ export const metricKeySchema = z.enum([
   'newFollowers',
   'unfollows',
   'profileVisitors',
+  'totalPosts',
+  'videoPosts',
+  'imagePosts',
 ])
 
 export type MetricKey = z.infer<typeof metricKeySchema>
@@ -214,6 +217,9 @@ export const xhsImportResultSchema = z.object({
     newFollowers: z.number().finite().optional(),
     unfollows: z.number().finite().optional(),
     profileVisitors: z.number().finite().optional(),
+    totalPosts: z.number().finite().optional(),
+    videoPosts: z.number().finite().optional(),
+    imagePosts: z.number().finite().optional(),
   }),
   trends: z.object({
     impressions: z.array(trendPointSchema).optional(),
@@ -230,6 +236,9 @@ export const xhsImportResultSchema = z.object({
     newFollowers: z.array(trendPointSchema).optional(),
     unfollows: z.array(trendPointSchema).optional(),
     profileVisitors: z.array(trendPointSchema).optional(),
+    totalPosts: z.array(trendPointSchema).optional(),
+    videoPosts: z.array(trendPointSchema).optional(),
+    imagePosts: z.array(trendPointSchema).optional(),
   }),
   totalRows: z.number().int().nonnegative(),
   dateRange: z.object({ start: z.string(), end: z.string() }).nullable(),
@@ -389,7 +398,7 @@ export const fontScaleSchema = z.enum(['sm', 'md', 'lg', 'xl'])
 export type FontScale = z.infer<typeof fontScaleSchema>
 
 // 整套视觉主题（背景/卡片/边框/文字分层/强调色），而不是单个主题色。
-// redscope 是历史默认（暖灰 + 珊瑚红），其余主题的令牌定义见 app/globals.css 的 [data-theme] 块。
+// redscope 是历史默认（暖灰 + 珊瑚红），其余主题的令牌定义见 apps/web/app/globals.css 的 [data-theme] 块。
 export const themeSchema = z.enum(['redscope', 'notion', 'codex', 'vscode', 'anthropic', 'comet'])
 export type Theme = z.infer<typeof themeSchema>
 
@@ -416,3 +425,5 @@ export const appSettingsUpdateSchema = z.object({
   fluctuationThresholdPercent: z.number().int().min(5).max(1000).optional(),
 })
 export type AppSettingsUpdate = z.infer<typeof appSettingsUpdateSchema>
+
+export * from './content-studio.ts'

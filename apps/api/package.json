@@ -4,9 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "test:studio": "node --experimental-strip-types --test src/content-studio.test.ts src/studio-copy.test.ts",
     "dev": "node --watch --experimental-strip-types src/index.ts",
     "start": "node --experimental-strip-types src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:account": "node --experimental-strip-types --test src/account-imports.test.ts src/account-db.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.890.0",

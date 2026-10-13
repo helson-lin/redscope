@@ -8,5 +8,8 @@
   "dependencies": {
     "@redscope/contracts": "workspace:*",
     "xlsx": "^0.18.5"
+  },
+  "scripts": {
+    "test:account": "node --experimental-strip-types --test src/account-overview.test.ts"
   }
 }
