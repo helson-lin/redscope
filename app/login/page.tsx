@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { motion, useReducedMotion } from "motion/react";
-import { AlertCircle, Eye, EyeOff, Lock, User } from "lucide-react";
+import { AlertCircle, Eye, EyeOff } from "lucide-react";
 import { Loader } from "@/components/motion/loader";
 import { useAuth } from "@/lib/auth";
 import { SPRING_PANEL } from "@/lib/ease";
@@ -29,7 +30,7 @@ export default function LoginPage() {
     if (submitting) return;
     setError("");
     if (!username.trim() || !password) {
-      setError("请输入账号和密码");
+      setError("请输入用户名和密码");
       return;
     }
     setSubmitting(true);
@@ -43,81 +44,83 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[var(--background)] px-4">
-      {/* 背景装饰：品牌红与暖灰的柔和光晕 */}
-      <div aria-hidden className="pointer-events-none absolute inset-0">
-        <div className="absolute left-1/2 top-[-18%] size-[560px] -translate-x-1/2 rounded-full bg-[var(--brand-accent)]/[0.07] blur-3xl" />
-        <div className="absolute bottom-[-28%] right-[-8%] size-[460px] rounded-full bg-[var(--primary)]/[0.05] blur-3xl" />
+    <main className="relative min-h-[100svh] overflow-x-hidden bg-[var(--background)] px-5 sm:px-8">
+      <div aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-[clamp(17rem,46vw,45rem)] overflow-hidden">
+        <Image
+          src="/login-landscape.png"
+          alt=""
+          fill
+          preload
+          sizes="100vw"
+          className="object-cover object-bottom max-sm:opacity-70"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-[var(--background)] via-[var(--background)]/15 to-transparent" />
       </div>
 
-      <motion.div
-        className="relative w-full max-w-sm"
+      <motion.header
+        className="absolute inset-x-0 top-8 z-10 flex items-center justify-center sm:top-12"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: reduce ? 0 : 0.4 }}
+      >
+        <span className="text-xl font-semibold tracking-[-0.03em] text-[var(--foreground)]">
+          RedScope
+        </span>
+      </motion.header>
+
+      <motion.section
+        className="relative z-10 mx-auto flex min-h-[100svh] w-full max-w-[430px] items-start pt-[clamp(7.75rem,19vh,11.75rem)] pb-12"
         initial={reduce ? { opacity: 0 } : { opacity: 0, y: 16, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={SPRING_PANEL}
+        aria-labelledby="login-title"
       >
-        <div className="rounded-3xl border border-[var(--border)] bg-[var(--card)] p-8 shadow-[var(--surface-card-shadow)]">
-          {/* 品牌 */}
-          <div className="flex items-center gap-3">
-            <img
-              src="/logo.png"
-              alt="RedScope logo"
-              className="size-11 shrink-0 object-contain"
-            />
-            <div>
-              <p className="text-lg font-semibold tracking-[-0.02em] text-[var(--foreground)]">
-                RedScope
-              </p>
-            </div>
-          </div>
-
-          {/* 标题 */}
-          <h1 className="mt-8 text-2xl font-semibold tracking-[-0.02em] text-[var(--foreground)]">
-            登录工作台
+        <div className="w-full rounded-[1.25rem] border border-[var(--border-faint)] bg-[var(--card)] p-7 shadow-[var(--surface-card-shadow-active)] sm:p-9">
+          <h1
+            id="login-title"
+            className="text-[1.75rem] font-semibold leading-tight tracking-[-0.035em] text-[var(--foreground)]"
+          >
+            登录 RedScope
           </h1>
-          <p className="mt-2 text-sm leading-6 text-[var(--text-secondary)]">
-            登录后查看数据概览、趋势与笔记分析。
+          <p className="mt-2 text-sm leading-6 text-[var(--muted-foreground)]">
+            欢迎回来，继续洞察内容增长
           </p>
 
-          {/* 表单 */}
-          <form className="mt-7 space-y-4" onSubmit={handleSubmit}>
+          <form className="mt-8 space-y-5" onSubmit={handleSubmit}>
             <label className="block">
-              <span className="mb-1.5 block text-xs text-[var(--muted-foreground)]">
-                账号
+              <span className="mb-2 block text-sm font-medium text-[var(--text-body)]">
+                用户名
               </span>
-              <div className="relative">
-                <User className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--text-faint)]" />
-                <input
-                  type="text"
-                  autoComplete="username"
-                  autoFocus
-                  value={username}
-                  onChange={(event) => setUsername(event.target.value)}
-                  placeholder="请输入账号"
-                  className="h-10 w-full rounded-lg border border-[var(--border)] bg-[var(--card)] pl-9 pr-3 text-sm text-[var(--text-body)] outline-none transition placeholder:text-[var(--text-faint)] focus:border-[var(--border-strong)] focus:ring-2 focus:ring-[var(--brand-accent)]/15"
-                />
-              </div>
+              <input
+                type="text"
+                autoComplete="username"
+                autoFocus
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                placeholder="请输入用户名"
+                className="h-[3.25rem] w-full rounded-xl border border-[var(--border-strong)] bg-[var(--card)] px-4 text-sm text-[var(--text-body)] outline-none transition-[border-color,box-shadow] placeholder:text-[var(--text-faint)] focus:border-[var(--brand-accent)] focus:ring-4 focus:ring-[var(--brand-accent)]/10"
+              />
             </label>
 
             <label className="block">
-              <span className="mb-1.5 block text-xs text-[var(--muted-foreground)]">
+              <span className="mb-2 block text-sm font-medium text-[var(--text-body)]">
                 密码
               </span>
               <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--text-faint)]" />
                 <input
                   type={showPassword ? "text" : "password"}
                   autoComplete="current-password"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
                   placeholder="请输入密码"
-                  className="h-10 w-full rounded-lg border border-[var(--border)] bg-[var(--card)] pl-9 pr-10 text-sm text-[var(--text-body)] outline-none transition placeholder:text-[var(--text-faint)] focus:border-[var(--border-strong)] focus:ring-2 focus:ring-[var(--brand-accent)]/15"
+                  className="h-[3.25rem] w-full rounded-xl border border-[var(--border-strong)] bg-[var(--card)] px-4 pr-12 text-sm text-[var(--text-body)] outline-none transition-[border-color,box-shadow] placeholder:text-[var(--text-faint)] focus:border-[var(--brand-accent)] focus:ring-4 focus:ring-[var(--brand-accent)]/10"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((value) => !value)}
                   aria-label={showPassword ? "隐藏密码" : "显示密码"}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-[var(--text-faint)] hover:bg-[var(--surface-inset)] hover:text-[var(--text-secondary)]"
+                  aria-pressed={showPassword}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[var(--text-faint)] transition-colors hover:bg-[var(--surface-inset)] hover:text-[var(--text-secondary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]/25"
                 >
                   {showPassword ? (
                     <EyeOff className="size-4" />
@@ -131,7 +134,7 @@ export default function LoginPage() {
             {error && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-lg bg-[var(--status-critical-tint)] px-3 py-2.5 text-sm leading-5 text-[var(--status-critical-text)]"
+                className="flex items-start gap-2 rounded-xl border border-[var(--status-critical-border)] bg-[var(--status-critical-tint)] px-3 py-2.5 text-sm leading-5 text-[var(--status-critical-text)]"
               >
                 <AlertCircle className="mt-0.5 size-4 shrink-0" />
                 <span>{error}</span>
@@ -141,7 +144,7 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={submitting}
-              className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[var(--primary)] text-sm font-medium text-white transition hover:bg-[var(--primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]/25 focus-visible:ring-offset-2 disabled:opacity-60"
+              className="flex h-[3.25rem] w-full items-center justify-center gap-2 rounded-xl bg-[var(--primary)] text-sm font-medium text-[var(--primary-foreground)] shadow-sm transition-[background-color,transform,opacity] hover:bg-[var(--primary-hover)] active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-accent)]/30 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {submitting ? (
                 <Loader
@@ -156,11 +159,7 @@ export default function LoginPage() {
             </button>
           </form>
         </div>
-
-        <p className="mt-6 text-center text-xs text-[var(--text-faint)]">
-          RedScope · 小红书数据导入与分析工作台
-        </p>
-      </motion.div>
-    </div>
+      </motion.section>
+    </main>
   );
 }

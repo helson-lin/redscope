@@ -8,7 +8,25 @@ __v0_jsx-dev-runtime.ts
 
 # Environment variables
 .env
+.env.*
+!.env.example
 .env*.local
+
+# Private credentials and local session data
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+service-account*.json
+storage-state*.json
+storageState*.json
+.auth/
+playwright/.auth/
+
+# Local output and logs
+output/
+*.log
 
 # Common ignores
 node_modules
