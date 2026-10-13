@@ -12,6 +12,8 @@ import { analyzeContentItem } from "./analyze.ts";
 import { createStudioRoutes } from "./content-studio.ts";
 import { buildStudioAccountContext } from "./studio-context.ts";
 import { createTopicRoutes } from "./topics.ts";
+import { createPublishedRoutes, trackDrafts } from "./published.ts";
+import { dbPublishedStore } from "./published-store.ts";
 import {
   chatRequestSchema,
   chatWithAccount,
@@ -84,11 +86,19 @@ app.route(
   "/api/studio",
   createStudioRoutes({
     loadAccountContext: async () => {
-      const [profile, notes] = await Promise.all([
+      const [profile, notes, records] = await Promise.all([
         getAccountProfile(),
         getLatestImport("xiaohongshu-note-list"),
+        dbPublishedStore.listRecords(),
       ]);
-      return buildStudioAccountContext(profile, notes?.contentItems ?? []);
+      const items = notes?.contentItems ?? [];
+      const linked = records.filter((record) => record.status === "linked");
+      return buildStudioAccountContext(
+        profile,
+        items,
+        new Date(),
+        trackDrafts(linked, items, new Date()),
+      );
     },
   }),
 );
@@ -523,6 +533,8 @@ app.route(
     getAccountProfile,
   }),
 );
+
+app.route("/api/published", createPublishedRoutes(dbPublishedStore));
 
 app.get("/api/account-profile", async (context) =>
   context.json({ data: await getAccountProfile() }),

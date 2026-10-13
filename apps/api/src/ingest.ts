@@ -3,6 +3,8 @@ import { xhsImportResultSchema, type XhsImportResult } from '@redscope/contracts
 import { parseXhsWorkbook } from '@redscope/parsers'
 import { getLatestContentSha256, saveImport, type ImportOrigin } from './db.ts'
 import { checkContentFluctuations } from './fluctuation.ts'
+import { runDraftMatching } from './published.ts'
+import { dbPublishedStore } from './published-store.ts'
 import { deleteImportFile, uploadImportFile } from './storage.ts'
 
 export const maxImportFileBytes = 20 * 1024 * 1024
@@ -36,6 +38,10 @@ export async function persistImport(data: XhsImportResult, file: { bytes: Uint8A
   }
   // 波动检测要读刚写入的这次快照和上一次比较，放在导入成功之后异步做，不阻塞导入响应
   void checkContentFluctuations(persisted).catch((error) => console.error('笔记数据波动检测失败', error))
+  // 新的笔记列表可能包含内容工坊草稿发布后的笔记，异步按标题关联
+  if (persisted.source === 'xiaohongshu-note-list') {
+    void runDraftMatching(dbPublishedStore, persisted.contentItems).catch((error) => console.error('草稿与笔记关联失败', error))
+  }
   return persisted
 }
 

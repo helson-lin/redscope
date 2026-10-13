@@ -5,7 +5,7 @@ import { Pool, type PoolClient } from 'pg'
 import { buildContentItemId, contentGrowthWindows } from '@redscope/contracts'
 import { mergeAccountImports } from './account-imports.ts'
 import { buildContentItemGrowth, type GrowthSnapshot } from './content-growth.ts'
-import type { AccountProfile, AccountProfileUpdate, Topic, TopicCreate, TopicStatus, TopicUpdate, AppSettings, AppSettingsUpdate, ContentItem, ContentItemGrowth, ContentItemSnapshot, ContentItemUpdate, ImportSummary, MetricKey, NoteDetailSeriesMetricKey, NoteDetailSummary, StoredFile, XhsImportResult, XhsSyncFileResult, XhsSyncRun } from '@redscope/contracts'
+import type { AccountProfile, AccountProfileUpdate, DraftLinkMethod, DraftLinkStatus, StudioDraftRecord, StudioDraftRecordInput, Topic, TopicCreate, TopicStatus, TopicUpdate, AppSettings, AppSettingsUpdate, ContentItem, ContentItemGrowth, ContentItemSnapshot, ContentItemUpdate, ImportSummary, MetricKey, NoteDetailSeriesMetricKey, NoteDetailSummary, StoredFile, XhsImportResult, XhsSyncFileResult, XhsSyncRun } from '@redscope/contracts'
 
 const connectionString = process.env.DATABASE_URL ?? 'postgres://redscope:redscope@localhost:5432/redscope'
 
@@ -13,7 +13,7 @@ export const pool = new Pool({ connectionString, max: 10 })
 
 /** Apply idempotent schema migrations; takes no parameters, returns void, and throws on file or SQL errors. */
 export async function migrate() {
-  for (const name of ['001_init.sql', '002_object_storage.sql', '003_content_items.sql', '004_content_item_editing.sql', '005_content_items_source_item_id_index.sql', '006_content_items_tags.sql', '007_content_item_tags_table.sql', '008_content_items_agent_error.sql', '009_content_item_profiles.sql', '010_note_detail.sql', '011_xhs_sync.sql', '012_account_overview_metrics.sql', '013_app_settings.sql', '014_app_settings_theme.sql', '015_account_publish_metrics.sql', '016_account_profile.sql', '017_topics.sql']) {
+  for (const name of ['001_init.sql', '002_object_storage.sql', '003_content_items.sql', '004_content_item_editing.sql', '005_content_items_source_item_id_index.sql', '006_content_items_tags.sql', '007_content_item_tags_table.sql', '008_content_items_agent_error.sql', '009_content_item_profiles.sql', '010_note_detail.sql', '011_xhs_sync.sql', '012_account_overview_metrics.sql', '013_app_settings.sql', '014_app_settings_theme.sql', '015_account_publish_metrics.sql', '016_account_profile.sql', '017_topics.sql', '018_studio_drafts.sql']) {
     const migrationUrl = new URL(`../migrations/${name}`, import.meta.url)
     const sql = await readFile(fileURLToPath(migrationUrl), 'utf8')
     await pool.query(sql)
@@ -861,4 +861,113 @@ export async function updateTopic(id: string, update: TopicUpdate): Promise<Topi
 export async function deleteTopic(id: string): Promise<boolean> {
   const result = await pool.query('DELETE FROM topics WHERE id = $1', [id])
   return Boolean(result.rowCount)
+}
+
+function mapStudioDraftRecord(row: Record<string, unknown>): StudioDraftRecord {
+  const iso = (value: unknown) => new Date(value as Date | string).toISOString()
+  return {
+    id: String(row.id),
+    title: String(row.title),
+    sourceKind: row.source_kind as StudioDraftRecord['sourceKind'],
+    sourceTitle: String(row.source_title ?? ''),
+    sourceUrl: String(row.source_url ?? ''),
+    ownWork: Boolean(row.own_work),
+    hasCards: Boolean(row.has_cards),
+    topicId: row.topic_id === null || row.topic_id === undefined ? null : String(row.topic_id),
+    status: row.status as DraftLinkStatus,
+    linkMethod: (row.link_method ?? null) as DraftLinkMethod | null,
+    linkScore: row.link_score === null || row.link_score === undefined ? null : Number(row.link_score),
+    sourceItemId: row.source_item_id === null || row.source_item_id === undefined ? null : String(row.source_item_id),
+    rejectedItemIds: (row.rejected_item_ids ?? []) as string[],
+    exportedAt: iso(row.exported_at),
+    linkedAt: row.linked_at ? iso(row.linked_at) : null,
+    createdAt: iso(row.created_at),
+    updatedAt: iso(row.updated_at),
+  }
+}
+
+/**
+ * 记录（或更新）内容工坊导出的草稿；已存在时只更新标题与素材信息并刷新导出时间，不改变关联状态。
+ * @param input 已通过 studioDraftRecordInputSchema 校验的草稿信息。
+ * @returns 保存后的记录。
+ * @throws 数据库写入失败时抛出原始错误。
+ */
+export async function saveStudioDraftRecord(input: StudioDraftRecordInput): Promise<StudioDraftRecord> {
+  const result = await pool.query(
+    `INSERT INTO studio_drafts (id, title, source_kind, source_title, source_url, own_work, has_cards, topic_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (id) DO UPDATE SET
+       title = EXCLUDED.title, source_kind = EXCLUDED.source_kind, source_title = EXCLUDED.source_title,
+       source_url = EXCLUDED.source_url, own_work = EXCLUDED.own_work, has_cards = EXCLUDED.has_cards,
+       topic_id = COALESCE(EXCLUDED.topic_id, studio_drafts.topic_id), exported_at = NOW(), updated_at = NOW()
+     RETURNING *`,
+    [input.id, input.title, input.sourceKind, input.sourceTitle, input.sourceUrl, input.ownWork, input.hasCards, input.topicId],
+  )
+  return mapStudioDraftRecord(result.rows[0])
+}
+
+/**
+ * 列出草稿记录，按导出时间倒序。
+ * @param status 可选，只返回该关联状态的记录。
+ * @returns 草稿记录列表。
+ * @throws 数据库查询失败时抛出原始错误。
+ */
+export async function listStudioDraftRecords(status?: DraftLinkStatus): Promise<StudioDraftRecord[]> {
+  const result = status
+    ? await pool.query('SELECT * FROM studio_drafts WHERE status = $1 ORDER BY exported_at DESC', [status])
+    : await pool.query('SELECT * FROM studio_drafts ORDER BY exported_at DESC')
+  return result.rows.map(mapStudioDraftRecord)
+}
+
+/**
+ * 把草稿关联（或建议关联）到一篇笔记。
+ * @param id 草稿 id。
+ * @param link sourceItemId、关联方式、相似度和状态（linked 或 suggested）。
+ * @returns 更新后的记录；草稿不存在时返回 null。
+ * @throws Error 该笔记已关联到其他草稿时抛出「这篇笔记已关联到其他草稿」；其余数据库错误原样抛出。
+ */
+export async function linkStudioDraftRecord(id: string, link: { sourceItemId: string; method: DraftLinkMethod; score: number | null; status: 'linked' | 'suggested' }): Promise<StudioDraftRecord | null> {
+  try {
+    const result = await pool.query(
+      `UPDATE studio_drafts SET status = $2, link_method = $3, link_score = $4, source_item_id = $5,
+         linked_at = CASE WHEN $2 = 'linked' THEN NOW() ELSE NULL END, updated_at = NOW()
+       WHERE id = $1 RETURNING *`,
+      [id, link.status, link.method, link.score, link.sourceItemId],
+    )
+    return result.rowCount ? mapStudioDraftRecord(result.rows[0]) : null
+  } catch (error) {
+    if ((error as { code?: string }).code === '23505') throw new Error('这篇笔记已关联到其他草稿')
+    throw error
+  }
+}
+
+/**
+ * 否决草稿当前的关联建议：记下这篇笔记以后不再建议，并恢复为待关联。
+ * @param id 草稿 id。
+ * @returns 更新后的记录；草稿不存在或当前不是待确认状态时返回 null。
+ * @throws 数据库写入失败时抛出原始错误。
+ */
+export async function rejectStudioDraftSuggestion(id: string): Promise<StudioDraftRecord | null> {
+  const result = await pool.query(
+    `UPDATE studio_drafts SET rejected_item_ids = rejected_item_ids || to_jsonb(source_item_id),
+       status = 'pending', link_method = NULL, link_score = NULL, source_item_id = NULL, linked_at = NULL, updated_at = NOW()
+     WHERE id = $1 AND status = 'suggested' RETURNING *`,
+    [id],
+  )
+  return result.rowCount ? mapStudioDraftRecord(result.rows[0]) : null
+}
+
+/**
+ * 取消草稿的关联或关联建议，恢复为待关联。
+ * @param id 草稿 id。
+ * @returns 更新后的记录；草稿不存在时返回 null。
+ * @throws 数据库写入失败时抛出原始错误。
+ */
+export async function unlinkStudioDraftRecord(id: string): Promise<StudioDraftRecord | null> {
+  const result = await pool.query(
+    `UPDATE studio_drafts SET status = 'pending', link_method = NULL, link_score = NULL, source_item_id = NULL, linked_at = NULL, updated_at = NOW()
+     WHERE id = $1 RETURNING *`,
+    [id],
+  )
+  return result.rowCount ? mapStudioDraftRecord(result.rows[0]) : null
 }

@@ -1,4 +1,5 @@
-import { studioDraftSchema, studioPublicationCopySchema, studioSourceKindLabels, type StudioCopy, type StudioDraft, type StudioSource } from '@redscope/contracts'
+import { studioDraftSchema, studioPlaceholderPattern, studioPublicationCopySchema, studioSourceKindLabels, type StudioCopy, type StudioDraft, type StudioSource } from '@redscope/contracts'
+import { renderStudioCards } from './studio-cards'
 import { fetchReferenceImage, referenceAuthor, watermarkReferenceImage } from './studio-reference-images'
 
 export type ArchiveFile = { name: string; bytes: Uint8Array }
@@ -6,12 +7,16 @@ export type ArchiveFile = { name: string; bytes: Uint8Array }
 /**
  * Describe publication field issues while keeping analysis and editable drafts intact.
  * @param copy Draft copy, including any current user edits.
- * @returns Specific title/body/topic problems; empty when publication limits pass.
+ * @returns Specific title/body/topic problems, including unfilled 【待补充：…】 placeholders; empty when publication limits pass.
  * @remarks Does not modify content, truncate text or validate unpublished analysis. No side effects.
  */
 export function studioPublicationProblems(copy: StudioCopy): string[] {
+  const placeholders = (['title', 'body'] as const).flatMap((key) => {
+    const count = copy[key].match(studioPlaceholderPattern)?.length ?? 0
+    return count ? [`${key === 'title' ? '标题' : '正文'}还有 ${count} 处【待补充】需要填写真实信息`] : []
+  })
   const result = studioPublicationCopySchema.safeParse(copy)
-  if (result.success) return []
+  if (result.success) return placeholders
   const labels: Record<string, string> = { title: '标题', body: '正文', tags: '话题' }
   return result.error.issues.map((issue) => {
     const label = issue.path.map((part) => typeof part === 'number' ? `第 ${part + 1} 项` : labels[String(part)] ?? String(part)).join(' / ')
@@ -19,17 +24,17 @@ export function studioPublicationProblems(copy: StudioCopy): string[] {
     if (issue.code === 'too_big') return `${label}超过 ${String(issue.maximum)} ${typeof value === 'string' ? `字符（当前 ${value.length}）` : '项'}`
     if (issue.code === 'too_small') return `${label}为空或数量不足`
     return `${label}格式不正确`
-  })
+  }).concat(placeholders)
 }
 
 /**
  * 生成发布文案末尾的来源署名。
  * @param source 草稿素材。
  * @returns X 推文为「来源：@作者」+ 链接；GitHub 为「来源：GitHub · 仓库」+ 链接；网页为「来源：标题或域名」+ 链接；
- * 标记为自己作品（ownWork）或没有链接的粘贴文本返回空字符串，不加署名。
+ * 标记为自己作品（ownWork），或没有来源链接（粘贴文本、选题）时返回空字符串，不加署名。
  */
 export function sourceAttribution(source: StudioSource): string {
-  if (source.ownWork || (source.kind === 'text' && !source.url)) return ''
+  if (source.ownWork || !source.url) return ''
   const author = referenceAuthor(source)
   const label = source.kind === 'x' ? (author ? `@${author}` : source.author)
     : source.kind === 'github' ? `GitHub · ${source.title || source.author}`
@@ -104,6 +109,8 @@ export type PublicationBundleOptions = {
   images?: string[]
   watermark?: boolean
   author?: string
+  /** 草稿有封面与卡片时是否导出它们，默认 true。 */
+  includeCards?: boolean
 }
 
 /**
@@ -111,7 +118,8 @@ export type PublicationBundleOptions = {
  * @param draft Validated source and editable copy.
  * @param options Optional subset of source images, watermark toggle (default true)
  * and original-author handle (defaults to the fetched author or source URL).
- * @returns ZIP with text, editable JSON, source notes and numbered reference images.
+ * @returns ZIP with text, editable JSON, source notes, then numbered cover and card PNGs (when the draft
+ * has cards and includeCards is not false), followed by numbered reference images.
  * @throws Error for invalid publication fields, foreign image selections, download or
  * watermark failures. No images are exported when options.images is an empty array.
  * @remarks Downloads only source images through the authenticated proxy. Watermarks
@@ -130,11 +138,15 @@ export async function buildPublicationBundle(draft: StudioDraft, options: Public
     { name: '草稿.json', bytes: encode(JSON.stringify(draft, null, 2)) },
     { name: '来源与说明.txt', bytes: encode(`素材类型：${studioSourceKindLabels[draft.source.kind]}\n来源：${draft.source.url || '手动提供'}\n作者：${draft.source.author}${draft.source.title ? `\n标题：${draft.source.title}` : ''}${draft.source.ownWork ? '\n自己的作品：是（文案不加来源署名）' : ''}\n原文：${draft.source.text}\n\n${draft.source.warnings.join('\n')}\n图片分析：${draft.imageMode === 'vision' ? '视觉模型已分析原图' : '未分析原图，仅依据正文'}\n参考图数量：${images.length}\n水印：${watermark && images.length ? `来源 X · @${author.trim().replace(/^@/, '')}` : '未添加'}\n\n原图链接：\n${images.join('\n')}\n\n发布方式：按需上传参考图，复制文案，在创作者中心确认发布。`) },
   ]
+  const cardImages = draft.cards && options.includeCards !== false ? await renderStudioCards(draft.cards, draft.cardTheme) : []
+  for (const [index, image] of cardImages.entries()) {
+    files.push({ name: `${String(index + 1).padStart(2, '0')}-${index === 0 ? '封面' : `卡片${index}`}.png`, bytes: new Uint8Array(await image.arrayBuffer()) })
+  }
   for (const [index, url] of images.entries()) {
     const image = await fetchReferenceImage(url)
     const bytes = watermark ? await watermarkReferenceImage(image, author) : new Uint8Array(await image.arrayBuffer())
     const extension = watermark ? 'png' : ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp' }[image.type] ?? 'png')
-    files.push({ name: `${String(index + 1).padStart(2, '0')}-参考图.${extension}`, bytes })
+    files.push({ name: `${String(cardImages.length + index + 1).padStart(2, '0')}-参考图.${extension}`, bytes })
   }
   return createStudioZip(files)
 }

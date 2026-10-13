@@ -115,24 +115,21 @@ pnpm install --frozen-lockfile
 docker compose up -d postgres minio minio-init
 ```
 
-分别在两个终端启动 Web 和 API：
+在项目根目录用 `pnpm dev:all` 同时启动 Web 和 API，或分别在两个终端启动：
 
 ```bash
-# 终端一：在项目根目录启动 Web（默认 3000）
+# 终端一：启动 Web（默认 3000）
 pnpm dev
 
-# 终端二：进入 API 目录，加载根目录配置（默认 8787）
-cd apps/api
-node --env-file=../../.env --watch --experimental-strip-types src/index.ts
+# 终端二：启动 API（默认 8787）
+pnpm --filter @redscope/api dev
 ```
 
-API 的 `pnpm dev` 脚本不会自动加载根目录 `.env`，因此使用上述显式加载方式。本地 MinIO 需要 `.env` 中的 `S3_FORCE_PATH_STYLE=true`。
-
-`pnpm dev:all` 可以同时启动两者，但只继承调用进程的环境。根目录示例中的 `PORT=8787` 是 API 配置，不要把它作为 Web 与 API 的共享端口传入；分别启动可以保留两个服务的默认端口。
+API 的 `dev` 脚本会自动加载根目录 `.env`（文件不存在时跳过；当前 shell 中已设置的同名变量优先）。`.env` 只加载到 API 进程，其中的 `PORT=8787` 不会影响 Web 的 3000 端口。本地 MinIO 需要 `.env` 中的 `S3_FORCE_PATH_STYLE=true`。
 
 Web 默认将 `/api/*` 转发到 `http://localhost:8787`。如果 API 地址不同，为 Web 启动进程设置 `API_INTERNAL_URL`；该值也用于 Next.js 构建时生成代理规则。
 
-开发时只运行一套 API。不要同时启动完整 Docker API 和本机 API 占用 `8787`，也不要启动多个本地 API 监听器。
+开发时只运行一套 API。不要同时启动完整 Docker API 和本机 API 占用 `8787`，也不要启动多个本地 API 监听器；之前用 `docker compose up -d` 启动过完整服务时，先执行 `docker compose stop api` 再启动本机 API。
 
 ### 本机 API 使用容器中的同步与抓取服务
 

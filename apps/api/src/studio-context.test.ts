@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { AccountProfile } from '@redscope/contracts'
+import type { AccountProfile, TrackedDraft } from '@redscope/contracts'
 import type { BenchmarkItem } from './content-benchmark.ts'
 import { buildStudioAccountContext, maxReferenceTitles, pickTopPerformers } from './studio-context.ts'
 
@@ -39,4 +39,18 @@ test('buildStudioAccountContext is empty without a profile or enough data', () =
   assert.equal(buildStudioAccountContext(null, [], now), '')
   assert.equal(buildStudioAccountContext({ ...profile, positioning: '' }, [note('a', 1)], now), '')
   assert.doesNotMatch(buildStudioAccountContext(profile, [], now), /高表现/)
+})
+
+test('buildStudioAccountContext lists published studio drafts with their traits and percentiles', () => {
+  const tracked = (title: string, extra: Partial<TrackedDraft>): TrackedDraft => ({
+    id: '00000000-0000-4000-8000-000000000001', title, sourceKind: 'github', sourceTitle: '', sourceUrl: '', ownWork: true, hasCards: true, topicId: null,
+    status: 'linked', linkMethod: 'exact', linkScore: 1, sourceItemId: 'n1', rejectedItemIds: [], exportedAt: now.toISOString(), linkedAt: now.toISOString(), createdAt: now.toISOString(), updatedAt: now.toISOString(),
+    note: { sourceItemId: 'n1', title, publishedAt: now.toISOString(), ageDays: 3, views: 100, likes: 1, comments: 0, favorites: 0, shares: 0, followersGained: 0, engagementRate: 1, viewsPercentile: 80, engagementPercentile: null },
+    ...extra,
+  })
+  const text = buildStudioAccountContext(null, [], now, [tracked('FanBar 发布', {}), tracked('待发布', { status: 'pending', note: null })])
+  assert.match(text, /内容工坊生成并已发布的笔记表现/)
+  assert.match(text, /- 《FanBar 发布》｜GitHub · 自己的作品 · 带卡片｜发布 3 天｜观看 P80，互动率 同类不足/)
+  assert.doesNotMatch(text, /待发布/)
+  assert.equal(buildStudioAccountContext(null, [], now, [tracked('x', { note: null })]), '')
 })

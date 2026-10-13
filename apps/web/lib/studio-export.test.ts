@@ -10,7 +10,7 @@ import { fetchReferenceImage, referenceAuthor, studioImageProxyUrl, watermarkRef
 
 const photo = 'https://pbs.twimg.com/media/example.jpg'
 const jpeg = new Uint8Array([255, 216, 255, 224, 1, 2, 3])
-const draft: StudioDraft = { source: { kind: 'x', title: '', ownWork: false, id: '123', url: 'https://x.com/a/status/123', author: 'a', text: 'original', images: [], mode: 'public', warnings: [] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', copy: { summary: '摘要', imageAnalysis: [], title: '我的标题', body: '修改后的正文', tags: ['开发'] } }
+const draft: StudioDraft = { source: { kind: 'x', title: '', ownWork: false, id: '123', url: 'https://x.com/a/status/123', author: 'a', text: 'original', images: [], mode: 'public', warnings: [] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', cards: null, cardTheme: 'paper', topicId: null, copy: { summary: '摘要', imageAnalysis: [], title: '我的标题', body: '修改后的正文', tags: ['开发'] } }
 
 async function withFetch(run: () => Promise<void>, fetcher: typeof fetch) {
   const original = globalThis.fetch; globalThis.fetch = fetcher
@@ -145,4 +145,34 @@ test('own-work sources publish without attribution', () => {
   const own = { ...draft, source: { ...draft.source, kind: 'github' as const, url: 'https://github.com/a/b', id: 'a-b', title: 'a/b', ownWork: true } }
   assert.equal(sourceAttribution(own.source), '')
   assert.equal(publicationText(own), '我的标题\n\n修改后的正文\n\n#开发')
+})
+
+test('bundle puts cover and cards before reference images and can leave them out', async () => {
+  const cards = { cover: { title: '封面标题', subtitle: '' }, cards: [{ heading: '一', points: ['要点'] }, { heading: '二', points: ['要点'] }] }
+  const context = { font: '', fillStyle: '', textBaseline: '', measureText: (value: string) => ({ width: value.length * 10 }), fillText: () => {}, fillRect: () => {}, beginPath: () => {}, arc: () => {}, fill: () => {}, moveTo: () => {}, lineTo: () => {}, quadraticCurveTo: () => {}, closePath: () => {} }
+  const originalDocument = globalThis.document
+  let rendered = 0
+  globalThis.document = { createElement: () => ({ width: 0, height: 0, getContext: () => context, toBlob: (callback: (blob: Blob) => void) => { rendered++; callback(new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })) } }) } as unknown as Document
+  try {
+    await withFetch(async () => {
+      const withCards = { ...draft, cards, cardTheme: 'ink' as const, source: { ...draft.source, images: [photo] } }
+      const decoded = new TextDecoder().decode(await buildPublicationBundle(withCards, { watermark: false }))
+      const order = ['01-封面.png', '02-卡片1.png', '03-卡片2.png', '04-参考图.jpg'].map((name) => decoded.indexOf(name))
+      assert.ok(order.every((position, index) => position > 0 && (index === 0 || position > order[index - 1])), String(order))
+      assert.equal(rendered, 3)
+      const without = new TextDecoder().decode(await buildPublicationBundle(withCards, { watermark: false, includeCards: false }))
+      assert.ok(!without.includes('封面.png') && without.includes('01-参考图.jpg'))
+      assert.equal(rendered, 3)
+    }, async () => new Response(jpeg, { headers: { 'Content-Type': 'image/jpeg' } }))
+  } finally { globalThis.document = originalDocument }
+})
+
+test('unfilled placeholders block publication and topic sources carry no attribution', () => {
+  const topicSource = { ...draft.source, kind: 'topic' as const, url: '', id: 'topic-1', title: '选题', author: '选题库' }
+  const withPlaceholders = { ...draft, source: topicSource, copy: { ...draft.copy, body: '开头【待补充：价格】，以及【待补充：上手步骤】' } }
+  assert.deepEqual(studioPublicationProblems(withPlaceholders.copy), ['正文还有 2 处【待补充】需要填写真实信息'])
+  assert.throws(() => publicationText(withPlaceholders), /待补充/)
+  assert.equal(sourceAttribution(topicSource), '')
+  assert.equal(publicationText({ ...withPlaceholders, copy: { ...withPlaceholders.copy, body: '已填好的正文' } }), '我的标题\n\n已填好的正文\n\n#开发')
+  assert.deepEqual(studioPublicationProblems({ ...draft.copy, title: '【待补充：标题】' }), ['标题还有 1 处【待补充】需要填写真实信息'])
 })

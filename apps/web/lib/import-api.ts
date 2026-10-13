@@ -1,4 +1,4 @@
-import { accountProfileSchema, type AccountProfileUpdate, topicListSchema, topicSchema, type TopicCreateInput, type TopicStatus, type TopicUpdate, appSettingsSchema, type AppSettingsUpdate, contentItemGrowthListSchema, contentItemSchema, contentItemSnapshotListSchema, importSummaryListSchema, noteDetailSummarySchema, type ContentItem, type ContentItemUpdate, xhsConnectionSchema, xhsImportResultSchema, xhsLoginAttemptSchema, type XhsImportResult } from '@redscope/contracts'
+import { accountProfileSchema, type AccountProfileUpdate, studioDraftRecordSchema, trackedDraftListSchema, type StudioDraftRecordInput, topicListSchema, topicSchema, type TopicCreateInput, type TopicStatus, type TopicUpdate, appSettingsSchema, type AppSettingsUpdate, contentItemGrowthListSchema, contentItemSchema, contentItemSnapshotListSchema, importSummaryListSchema, noteDetailSummarySchema, type ContentItem, type ContentItemUpdate, xhsConnectionSchema, xhsImportResultSchema, xhsLoginAttemptSchema, type XhsImportResult } from '@redscope/contracts'
 
 type ImportResponse = {
   data: XhsImportResult
@@ -324,4 +324,83 @@ export async function updateTopic(id: string, update: TopicUpdate) {
  */
 export async function deleteTopic(id: string) {
   await parseResponse(await fetch(`/api/topics/${encodeURIComponent(id)}`, { method: 'DELETE' }))
+}
+
+/**
+ * 在服务端记录（或更新）内容工坊草稿，用于发布后按标题关联笔记。
+ * @param input 草稿信息，见 studioDraftRecordInput。
+ * @returns 保存后的记录。
+ * @throws Error 请求失败（带服务端错误信息）或响应格式不符时。
+ */
+export async function recordStudioDraft(input: StudioDraftRecordInput) {
+  const response = await parseResponse(await fetch('/api/published', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  }))
+  const body = await response.json() as { data: unknown }
+  return studioDraftRecordSchema.parse(body.data)
+}
+
+/**
+ * 读取发布追踪列表（含已关联笔记的表现数据）。
+ * @returns 按导出时间倒序的草稿记录。
+ * @throws Error 请求失败或响应格式不符时。
+ */
+export async function fetchTrackedDrafts() {
+  const response = await parseResponse(await fetch('/api/published'))
+  const body = await response.json() as { data: unknown }
+  return trackedDraftListSchema.parse(body.data)
+}
+
+/**
+ * 立即按最新笔记列表为待发布的草稿匹配笔记。
+ * @returns 本次新关联与新建议的数量。
+ * @throws Error 请求失败时。
+ */
+export async function matchTrackedDrafts() {
+  const response = await parseResponse(await fetch('/api/published/match', { method: 'POST' }))
+  const body = await response.json() as { data: { linked: number; suggested: number } }
+  return body.data
+}
+
+async function draftAction(id: string, action: 'link' | 'reject' | 'unlink', payload?: unknown) {
+  const response = await parseResponse(await fetch(`/api/published/${encodeURIComponent(id)}/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: payload === undefined ? undefined : JSON.stringify(payload),
+  }))
+  const body = await response.json() as { data: unknown }
+  return studioDraftRecordSchema.parse(body.data)
+}
+
+/**
+ * 确认关联建议，或把草稿手动关联到一篇笔记。
+ * @param id 草稿 id。
+ * @param sourceItemId 笔记 id，必须在最新笔记列表中。
+ * @returns 更新后的记录。
+ * @throws Error 笔记不存在、已关联到其他草稿或请求失败时。
+ */
+export function linkTrackedDraft(id: string, sourceItemId: string) {
+  return draftAction(id, 'link', { sourceItemId })
+}
+
+/**
+ * 否决关联建议，之后不再为这篇草稿建议同一篇笔记。
+ * @param id 草稿 id。
+ * @returns 更新后的记录。
+ * @throws Error 草稿没有待确认的建议或请求失败时。
+ */
+export function rejectTrackedDraft(id: string) {
+  return draftAction(id, 'reject')
+}
+
+/**
+ * 取消草稿的关联，恢复为待发布。
+ * @param id 草稿 id。
+ * @returns 更新后的记录。
+ * @throws Error 草稿不存在或请求失败时。
+ */
+export function unlinkTrackedDraft(id: string) {
+  return draftAction(id, 'unlink')
 }
