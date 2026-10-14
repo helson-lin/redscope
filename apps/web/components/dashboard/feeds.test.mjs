@@ -62,7 +62,7 @@ test('feed item card links the original and offers actions by status', () => {
   assert.match(fresh, /r\/LocalLLaMA · alice/)
   assert.match(fresh, /原文摘录/)
   assert.match(fresh, /raw text/)
-  assert.match(fresh, /开源模型/)
+  assert.match(fresh, /style="background-color:color-mix\(in oklab, #[0-9a-f]{6} 14%, var\(--card\)\)[^"]*"[^>]*>开源模型/)
   assert.ok(fresh.includes('加入选题库') && fresh.includes('忽略'))
 
   const summarized = renderToStaticMarkup(createElement(FeedItemCard, { item: { ...item, summary: '中文摘要' }, onPromote: noop, onStatus: noop }))

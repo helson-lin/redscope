@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { FeedItem, FeedRun, FeedSource, FeedStatus } from '@redscope/contracts'
 import { collectFeedSource, createFeedSource, deleteFeedSource, fetchFeedItems, fetchFeedSources, fetchFeedStatus, promoteFeedItem, startFeedJob, updateFeedItem, updateFeedSource } from './import-api.ts'
-import { countFeedItems, defaultFeedSourceName, describeFeedSources, feedRelevanceTier, describeFeedRun, feedSourceGuides, filterFeedItems } from './feeds.ts'
+import { countFeedItems, defaultFeedSourceName, describeFeedSources, feedRelevanceTier, feedTagColorIndex, feedTagHues, feedTagStyle, describeFeedRun, feedSourceGuides, filterFeedItems } from './feeds.ts'
 
 const sourceId = '00000000-0000-4000-8000-0000000000a1'
 const itemId = '00000000-0000-4000-8000-0000000000b1'
@@ -122,4 +122,19 @@ test('describeFeedSources summarizes counts, disabled sources and failures', () 
 
 test('feedRelevanceTier splits relevance at 7 and 4', () => {
   assert.deepEqual([10, 7, 6, 4, 3, 0].map(feedRelevanceTier), ['high', 'high', 'medium', 'medium', 'low', 'low'])
+})
+
+test('feedTagColorIndex is stable, case-insensitive and spreads tags across the palette', () => {
+  assert.equal(feedTagColorIndex('MCP'), feedTagColorIndex(' mcp '))
+  const tags = ['AI编程', 'MCP', '开源模型', 'Python', '显卡', 'Agent', '效率工具', 'TypeScript', '开源字体', 'Rust', '语音', 'iOS开发']
+  const indexes = tags.map(feedTagColorIndex)
+  assert.ok(indexes.every((index) => Number.isInteger(index) && index >= 0 && index < feedTagHues.length))
+  assert.ok(new Set(indexes).size >= 5)
+})
+
+test('feedTagStyle mixes the tag hue with the theme colors', () => {
+  const style = feedTagStyle('MCP')
+  const hue = feedTagHues[feedTagColorIndex('MCP')]
+  assert.equal(style.backgroundColor, `color-mix(in oklab, ${hue} 14%, var(--card))`)
+  assert.equal(style.color, `color-mix(in oklab, ${hue} 72%, var(--foreground))`)
 })

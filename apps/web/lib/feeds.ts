@@ -102,3 +102,30 @@ export function feedRelevanceTier(relevance: number): FeedRelevanceTier {
   if (relevance >= 4) return 'medium'
   return 'low'
 }
+
+/** 标签配色的色相（与主题的卡片底色、文字色混合后使用，深浅主题都可读）。 */
+export const feedTagHues = ['#2f7de1', '#16a34a', '#d97706', '#db2777', '#7c3aed', '#0891b2', '#dc2626', '#65a30d'] as const
+
+/**
+ * 为标签选一个稳定的配色序号：同一个标签（忽略大小写和首尾空白）在任何卡片上都是同一个颜色。
+ * @param tag 标签文字。
+ * @returns 0 到 feedTagHues.length - 1 的整数。
+ */
+export function feedTagColorIndex(tag: string): number {
+  let hash = 0
+  for (const char of tag.trim().toLowerCase()) hash = (hash * 31 + char.codePointAt(0)!) >>> 0
+  return hash % feedTagHues.length
+}
+
+/**
+ * 标签的背景色与文字色（CSS 值），由色相与当前主题的 --card、--foreground 混合得到。
+ * @param tag 标签文字。
+ * @returns 可直接用作 style 的 backgroundColor 与 color。
+ */
+export function feedTagStyle(tag: string): { backgroundColor: string; color: string } {
+  const hue = feedTagHues[feedTagColorIndex(tag)]
+  return {
+    backgroundColor: `color-mix(in oklab, ${hue} 14%, var(--card))`,
+    color: `color-mix(in oklab, ${hue} 72%, var(--foreground))`,
+  }
+}

@@ -24,7 +24,7 @@ import {
   updateFeedItem,
   updateFeedSource,
 } from "@/lib/import-api";
-import { countFeedItems, defaultFeedSourceName, describeFeedSources, feedRelevanceTier, type FeedRelevanceTier, describeFeedRun, feedSourceGuides, filterFeedItems, type FeedItemFilter } from "@/lib/feeds";
+import { countFeedItems, defaultFeedSourceName, describeFeedSources, feedRelevanceTier, feedTagStyle, type FeedRelevanceTier, describeFeedRun, feedSourceGuides, filterFeedItems, type FeedItemFilter } from "@/lib/feeds";
 
 const inputClass =
   "rounded-lg border border-[var(--border-strong)] bg-[var(--card)] px-3 text-sm text-[var(--foreground)] outline-none focus:border-[var(--brand-accent)]/50 focus:ring-2 focus:ring-[var(--brand-accent)]/15";
@@ -448,7 +448,7 @@ export function SourcePanel({
 }
 
 /**
- * 列表中的采集内容卡片：标题链接到原文，展示来源、时间、与账号的相关度及理由（自动忽略的会注明）、中文摘要（没有时显示原文摘录）和标签，
+ * 列表中的采集内容卡片：标题链接到原文，展示来源、时间、与账号的相关度及理由（自动忽略的会注明）、中文摘要（没有时显示原文摘录）和标签（每个标签固定一种颜色），
  * 待选内容可以加入选题库或忽略，已忽略的可以恢复，已选的链接到选题库。
  * @param props.item 内容。
  * @param props.onPromote 加入选题库。
@@ -489,7 +489,7 @@ export function FeedItemCard({ item, onPromote, onStatus }: { item: FeedItem; on
       {body && <p className="line-clamp-4 whitespace-pre-line text-xs leading-5 text-[var(--text-body)]">{body}</p>}
       {item.tags.length > 0 && (
         <div className="flex flex-wrap gap-1">
-          {item.tags.map((tag) => <span key={tag} className="rounded-full bg-[var(--surface-inset)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]">{tag}</span>)}
+          {item.tags.map((tag) => <span key={tag} style={feedTagStyle(tag)} className="rounded-full px-2 py-0.5 text-[11px]">{tag}</span>)}
         </div>
       )}
       <div className="flex items-center justify-end gap-1.5 pt-1">
