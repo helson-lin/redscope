@@ -37,7 +37,14 @@ export function parseGithubUrl(value: string) {
   }
 }
 
-async function githubRequest(path: string, accept: string) {
+/**
+ * 请求 GitHub REST API（api.github.com），配置了 GITHUB_TOKEN 时带上令牌；15 秒超时，不跟随重定向。
+ * @param path 以 / 开头的接口路径（可带查询参数）。
+ * @param accept Accept 请求头，例如 application/vnd.github+json。
+ * @returns 响应正文；404 时返回 null。
+ * @throws Error 触发频率限制（403/429）、其他非 2xx 状态或响应超过 2 MB 时。
+ */
+export async function githubRequest(path: string, accept: string) {
   const headers: Record<string, string> = { Accept: accept, 'User-Agent': 'RedScope', 'X-GitHub-Api-Version': '2022-11-28' }
   if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`
   const response = await fetch(`https://api.github.com${path}`, { headers, redirect: 'error', signal: AbortSignal.timeout(15000) })

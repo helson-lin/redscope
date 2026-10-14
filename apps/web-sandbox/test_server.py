@@ -2,7 +2,7 @@ import io
 import unittest
 from unittest.mock import Mock, patch
 
-from server import public_target, PageText, fetch_page
+from server import public_target, PageText, fetch_page, fetch_feed
 
 
 class PublicTargetTests(unittest.TestCase):
@@ -81,6 +81,40 @@ class PublicTargetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "不支持 IP 地址"):
             fetch_page("https://example.com/")
         self.assertEqual(popen.call_count, 1)
+
+
+def fake_process(output):
+    process = Mock()
+    process.stdout = io.BytesIO(output)
+    process.returncode = 0
+    process.poll.return_value = 0
+    return process
+
+
+class FetchFeedTests(unittest.TestCase):
+    @patch("server.public_target")
+    @patch("server.subprocess.Popen")
+    def test_returns_raw_xml_for_feed_content_types(self, popen, target):
+        target.return_value = ("https://hnrss.org/frontpage", "hnrss.org", 443, "104.21.73.147")
+        xml = b'<?xml version="1.0"?><rss><channel><item><title>A</title></item></channel></rss>'
+        popen.return_value = fake_process(xml + b"\n__REDSCOPE_FETCH_META__200|application/rss+xml; charset=utf-8|")
+        result = fetch_feed("https://hnrss.org/frontpage")
+        self.assertEqual(result, {"url": "https://hnrss.org/frontpage", "content": xml.decode()})
+        self.assertIn("Accept: application/rss+xml", " ".join(popen.call_args.args[0]))
+
+    @patch("server.public_target")
+    @patch("server.subprocess.Popen")
+    def test_accepts_feeds_served_as_html_only_when_body_is_xml(self, popen, target):
+        target.return_value = ("https://example.com/feed", "example.com", 443, "93.184.215.14")
+        popen.return_value = fake_process(b"\xef\xbb\xbf<feed xmlns='http://www.w3.org/2005/Atom'></feed>\n__REDSCOPE_FETCH_META__200|text/html|")
+        self.assertIn("<feed", fetch_feed("https://example.com/feed")["content"])
+        popen.return_value = fake_process(b"<html><body>Not a feed</body></html>\n__REDSCOPE_FETCH_META__200|text/html|")
+        with self.assertRaisesRegex(ValueError, "不是 RSS"):
+            fetch_feed("https://example.com/feed")
+
+    def test_feed_endpoint_uses_the_same_public_target_checks(self):
+        with self.assertRaises(ValueError):
+            fetch_feed("http://127.0.0.1/feed.xml")
 
 
 if __name__ == "__main__":

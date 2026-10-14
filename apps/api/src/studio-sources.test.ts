@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { studioDraftSchema, studioRequestSchema, studioSourceSchema } from '@redscope/contracts'
-import { extractReadmeImages, maxReadmeImages, maxSourceText, parseGithubUrl, readGithubSource, readTextSource, readTopicSource, readWebSource } from './studio-sources.ts'
+import { extractReadmeImages, githubRequest, maxReadmeImages, maxSourceText, parseGithubUrl, readGithubSource, readTextSource, readTopicSource, readWebSource } from './studio-sources.ts'
 
 async function withFetch(responder: typeof fetch, run: () => Promise<void>, env: Record<string, string | undefined> = {}) {
   const originalFetch = globalThis.fetch
@@ -167,4 +167,19 @@ test('extractReadmeImages resolves screenshots and drops badges, SVGs, escapes a
   const many = Array.from({ length: 12 }, (_, i) => `![s${i}](shot-${i}.png)`).join('\n')
   assert.equal(extractReadmeImages(many, 'o', 'r', 'main').length, maxReadmeImages)
   assert.deepEqual(extractReadmeImages('没有图片', 'o', 'r', 'main'), [])
+})
+
+test('githubRequest sends the api headers, returns null for 404 and reports rate limits', async (t) => {
+  const seen: Array<{ url: string; headers: Record<string, string> }> = []
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    seen.push({ url, headers: init.headers as Record<string, string> })
+    if (url.endsWith('/missing')) return new Response('', { status: 404 })
+    if (url.endsWith('/limited')) return new Response('', { status: 429 })
+    return new Response('{"ok":true}')
+  })
+  assert.equal(await githubRequest('/repos/a/b', 'application/vnd.github+json'), '{"ok":true}')
+  assert.equal(seen[0].url, 'https://api.github.com/repos/a/b')
+  assert.equal(seen[0].headers.Accept, 'application/vnd.github+json')
+  assert.equal(await githubRequest('/missing', 'application/vnd.github+json'), null)
+  await assert.rejects(githubRequest('/limited', 'application/vnd.github+json'), /频率限制/)
 })

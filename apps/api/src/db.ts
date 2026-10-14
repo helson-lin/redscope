@@ -13,7 +13,7 @@ export const pool = new Pool({ connectionString, max: 10 })
 
 /** Apply idempotent schema migrations; takes no parameters, returns void, and throws on file or SQL errors. */
 export async function migrate() {
-  for (const name of ['001_init.sql', '002_object_storage.sql', '003_content_items.sql', '004_content_item_editing.sql', '005_content_items_source_item_id_index.sql', '006_content_items_tags.sql', '007_content_item_tags_table.sql', '008_content_items_agent_error.sql', '009_content_item_profiles.sql', '010_note_detail.sql', '011_xhs_sync.sql', '012_account_overview_metrics.sql', '013_app_settings.sql', '014_app_settings_theme.sql', '015_account_publish_metrics.sql', '016_account_profile.sql', '017_topics.sql', '018_studio_drafts.sql', '019_studio_draft_content.sql']) {
+  for (const name of ['001_init.sql', '002_object_storage.sql', '003_content_items.sql', '004_content_item_editing.sql', '005_content_items_source_item_id_index.sql', '006_content_items_tags.sql', '007_content_item_tags_table.sql', '008_content_items_agent_error.sql', '009_content_item_profiles.sql', '010_note_detail.sql', '011_xhs_sync.sql', '012_account_overview_metrics.sql', '013_app_settings.sql', '014_app_settings_theme.sql', '015_account_publish_metrics.sql', '016_account_profile.sql', '017_topics.sql', '018_studio_drafts.sql', '019_studio_draft_content.sql', '020_feeds.sql', '021_feed_item_relevance.sql']) {
     const migrationUrl = new URL(`../migrations/${name}`, import.meta.url)
     const sql = await readFile(fileURLToPath(migrationUrl), 'utf8')
     await pool.query(sql)
@@ -789,6 +789,8 @@ function mapTopic(row: Record<string, unknown>): Topic {
     source: row.source as Topic['source'],
     sourceItemId: row.source_item_id === null || row.source_item_id === undefined ? null : String(row.source_item_id),
     sourceItemTitle: row.source_item_title === null || row.source_item_title === undefined ? null : String(row.source_item_title),
+    score: row.score === null || row.score === undefined ? null : Number(row.score),
+    sourceLinks: (row.source_links ?? []) as Topic['sourceLinks'],
     createdAt: new Date(row.created_at as Date | string).toISOString(),
     updatedAt: new Date(row.updated_at as Date | string).toISOString(),
   }
@@ -817,11 +819,11 @@ export async function listTopics(status?: TopicStatus): Promise<Topic[]> {
 export async function createTopic(input: TopicCreate): Promise<{ topic: Topic; created: boolean }> {
   const key = topicTitleKey(input.title)
   const inserted = await pool.query(
-    `INSERT INTO topics (id, title, title_key, angle, rationale, pillar, source, source_item_id, source_item_title)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+    `INSERT INTO topics (id, title, title_key, angle, rationale, pillar, source, source_item_id, source_item_title, score, source_links, note)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)
      ON CONFLICT (title_key) WHERE status <> 'dropped' DO NOTHING
      RETURNING *`,
-    [randomUUID(), input.title, key, input.angle, input.rationale, input.pillar, input.source, input.sourceItemId, input.sourceItemTitle],
+    [randomUUID(), input.title, key, input.angle, input.rationale, input.pillar, input.source, input.sourceItemId, input.sourceItemTitle, input.score, JSON.stringify(input.sourceLinks), input.note],
   )
   if (inserted.rowCount) return { topic: mapTopic(inserted.rows[0]), created: true }
   const existing = await pool.query(`SELECT * FROM topics WHERE title_key = $1 AND status <> 'dropped' LIMIT 1`, [key])

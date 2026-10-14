@@ -67,8 +67,9 @@ test('migrations add publishing columns and propagate database failure', async (
   assert.ok(calls.some(({ sql }) => /CREATE TABLE IF NOT EXISTS account_profile/.test(sql)))
   assert.ok(calls.some(({ sql }) => /CREATE TABLE IF NOT EXISTS topics/.test(sql)))
   assert.ok(calls.some(({ sql }) => /CREATE TABLE IF NOT EXISTS studio_drafts/.test(sql) && /ADD COLUMN IF NOT EXISTS rejected_item_ids/.test(sql)))
-  assert.match(calls.at(-1).sql, /ADD COLUMN IF NOT EXISTS content JSONB/)
-  assert.match(calls.at(-1).sql, /exported_at DROP NOT NULL/)
+  assert.ok(calls.some(({ sql }) => /ADD COLUMN IF NOT EXISTS content JSONB/.test(sql) && /exported_at DROP NOT NULL/.test(sql)))
+  assert.ok(calls.some(({ sql }) => /CREATE TABLE IF NOT EXISTS feed_items/.test(sql) && /ALTER TABLE topics ADD COLUMN IF NOT EXISTS source_links/.test(sql)))
+  assert.match(calls.at(-1).sql, /ALTER TABLE feed_items ADD COLUMN IF NOT EXISTS relevance INTEGER/)
   responder = () => { throw new Error('migration failed') }
   await assert.rejects(migrate(), /migration failed/)
 })
