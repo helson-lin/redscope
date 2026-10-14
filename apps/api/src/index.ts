@@ -14,6 +14,7 @@ import { buildStudioAccountContext } from "./studio-context.ts";
 import { createTopicRoutes } from "./topics.ts";
 import { createPublishedRoutes, trackDrafts } from "./published.ts";
 import { dbPublishedStore } from "./published-store.ts";
+import { createDraftRoutes } from "./drafts.ts";
 import {
   chatRequestSchema,
   chatWithAccount,
@@ -22,9 +23,11 @@ import {
 import {
   backfillContentItemIds,
   createTopic,
+  deleteStudioDraft,
   deleteTopic,
   getAccountProfile,
   getAppSettings,
+  getStudioDraftContent,
   getContentItem,
   getContentItemTimeline,
   getImportContentGrowth,
@@ -32,11 +35,13 @@ import {
   getLatestImport,
   getLatestNoteDetail,
   listImports,
+  listStudioDraftSummaries,
   listTopics,
   markContentItemAnalysisFailed,
   migrate,
   pool,
   saveContentItemAnalysis,
+  saveStudioDraftContent,
   setContentItemAnalysisQueued,
   updateAccountProfile,
   updateAppSettings,
@@ -535,6 +540,15 @@ app.route(
 );
 
 app.route("/api/published", createPublishedRoutes(dbPublishedStore));
+app.route(
+  "/api/drafts",
+  createDraftRoutes({
+    saveContent: saveStudioDraftContent,
+    listSummaries: listStudioDraftSummaries,
+    getContent: getStudioDraftContent,
+    deleteDraft: deleteStudioDraft,
+  }),
+);
 
 app.get("/api/account-profile", async (context) =>
   context.json({ data: await getAccountProfile() }),

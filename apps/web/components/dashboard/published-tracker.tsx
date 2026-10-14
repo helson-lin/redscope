@@ -74,7 +74,7 @@ export function PublishedTracker() {
   const taken = new Set(drafts.map((draft) => draft.sourceItemId).filter(Boolean));
   const candidates = (draft: TrackedDraft) =>
     notes
-      .filter((note) => !taken.has(note.id) && new Date(note.publishedAt).getTime() >= new Date(draft.exportedAt).getTime() - 24 * 60 * 60 * 1000)
+      .filter((note) => !taken.has(note.id) && new Date(note.publishedAt).getTime() >= new Date(draft.exportedAt ?? draft.updatedAt).getTime() - 24 * 60 * 60 * 1000)
       .sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
 
   return (
@@ -170,8 +170,11 @@ export function PublishedTracker() {
             const options = candidates(draft);
             return (
               <article key={draft.id} className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-4">
-                <p className="text-base font-medium">{draft.title}</p>
-                <p className="mt-0.5 text-xs text-[var(--text-faint)]">{traits(draft)} · {date(draft.exportedAt)} 导出 · 还没有找到标题对应的笔记</p>
+                <div className="flex items-start justify-between gap-3">
+                  <p className="text-base font-medium">{draft.title}</p>
+                  <Link href={`/studio?draft=${draft.id}`} className={buttonClass}>继续编辑</Link>
+                </div>
+                <p className="mt-0.5 text-xs text-[var(--text-faint)]">{traits(draft)} · {date(draft.exportedAt ?? draft.updatedAt)} 导出 · 还没有找到标题对应的笔记</p>
                 {options.length > 0 && (
                   <div className="mt-3 flex flex-wrap items-center gap-2">
                     <select

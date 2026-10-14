@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { studioSourceKindSchema } from './content-studio.ts'
 
-// 发布追踪：内容工坊导出或复制文案时记录草稿，导入笔记列表后按标题关联到已发布的笔记，回流表现数据。
+// 发布追踪与草稿箱：内容工坊自动保存草稿；导出或复制文案时记下导出时间，导入笔记列表后按标题关联到已发布的笔记，回流表现数据。
 
 /** pending：等待发布或未找到对应笔记；suggested：标题相似，等待确认；linked：已关联。 */
 export const draftLinkStatusSchema = z.enum(['pending', 'suggested', 'linked'])
@@ -30,7 +30,8 @@ export const studioDraftRecordSchema = studioDraftRecordInputSchema.extend({
   sourceItemId: z.string().max(500).nullable(),
   /** 用户否决过的建议笔记，之后匹配时不再建议。 */
   rejectedItemIds: z.array(z.string().max(500)),
-  exportedAt: z.string().datetime(),
+  /** 尚未导出（仍在草稿箱中编辑）时为 null；只有已导出的草稿参与发布追踪与关联。 */
+  exportedAt: z.string().datetime().nullable(),
   linkedAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
@@ -61,5 +62,21 @@ export const trackedDraftSchema = studioDraftRecordSchema.extend({
 })
 export type TrackedDraft = z.infer<typeof trackedDraftSchema>
 export const trackedDraftListSchema = z.array(trackedDraftSchema)
+
+/** 草稿箱列表项。hasContent 为 false 表示这条记录只有发布追踪信息，没有保存草稿内容（早期导出的记录）。 */
+export const studioDraftSummarySchema = z.object({
+  id: z.string().uuid(),
+  title: z.string().max(200),
+  sourceKind: studioSourceKindSchema,
+  sourceTitle: z.string().max(300),
+  topicId: z.string().uuid().nullable(),
+  status: draftLinkStatusSchema,
+  exportedAt: z.string().datetime().nullable(),
+  linkedAt: z.string().datetime().nullable(),
+  updatedAt: z.string().datetime(),
+  hasContent: z.boolean(),
+})
+export type StudioDraftSummary = z.infer<typeof studioDraftSummarySchema>
+export const studioDraftSummaryListSchema = z.array(studioDraftSummarySchema)
 
 export const draftLinkRequestSchema = z.object({ sourceItemId: z.string().min(1).max(500) }).strict()

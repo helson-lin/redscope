@@ -15,7 +15,7 @@ registerHooks({ resolve(specifier, context, next) {
   }
   return next(specifier, context)
 } })
-const { createTopic, deleteTopic, getAccountProfile, getLatestImport, linkStudioDraftRecord, listStudioDraftRecords, listTopics, rejectStudioDraftSuggestion, saveImport, saveStudioDraftRecord, migrate, topicTitleKey, unlinkStudioDraftRecord, updateAccountProfile, updateTopic } = await import('./db.ts')
+const { createTopic, deleteStudioDraft, deleteTopic, getAccountProfile, getLatestImport, getStudioDraftContent, linkStudioDraftRecord, listStudioDraftSummaries, saveStudioDraftContent, listStudioDraftRecords, listTopics, rejectStudioDraftSuggestion, saveImport, saveStudioDraftRecord, migrate, topicTitleKey, unlinkStudioDraftRecord, updateAccountProfile, updateTopic } = await import('./db.ts')
 const record = { id: 'report', file_name: 'account.xlsx', file_size: 1, imported_at: '2026-10-13T00:00:00Z', source: 'xiaohongshu-30-day', total_rows: 1, date_start: '2026-10-12', date_end: '2026-10-12', warnings: [] }
 const data = { id: 'report', fileName: 'account.xlsx', fileSize: 1, importedAt: '2026-10-13T00:00:00Z', source: 'xiaohongshu-30-day', sheets: [], metrics: { totalPosts: 13, videoPosts: 3, imagePosts: 0 }, trends: {}, contentItems: [], totalRows: 0, dateRange: null, warnings: [] }
 
@@ -66,8 +66,9 @@ test('migrations add publishing columns and propagate database failure', async (
   assert.ok(calls.some(({ sql }) => /ADD COLUMN IF NOT EXISTS total_posts/.test(sql)))
   assert.ok(calls.some(({ sql }) => /CREATE TABLE IF NOT EXISTS account_profile/.test(sql)))
   assert.ok(calls.some(({ sql }) => /CREATE TABLE IF NOT EXISTS topics/.test(sql)))
-  assert.match(calls.at(-1).sql, /CREATE TABLE IF NOT EXISTS studio_drafts/)
-  assert.match(calls.at(-1).sql, /ADD COLUMN IF NOT EXISTS rejected_item_ids/)
+  assert.ok(calls.some(({ sql }) => /CREATE TABLE IF NOT EXISTS studio_drafts/.test(sql) && /ADD COLUMN IF NOT EXISTS rejected_item_ids/.test(sql)))
+  assert.match(calls.at(-1).sql, /ADD COLUMN IF NOT EXISTS content JSONB/)
+  assert.match(calls.at(-1).sql, /exported_at DROP NOT NULL/)
   responder = () => { throw new Error('migration failed') }
   await assert.rejects(migrate(), /migration failed/)
 })
@@ -166,7 +167,8 @@ test('saveStudioDraftRecord upserts without touching link fields and maps rows',
   const saved = await saveStudioDraftRecord({ id: draftRow.id, title: '草稿', sourceKind: 'github', sourceTitle: 'a/b', sourceUrl: 'https://github.com/a/b', ownWork: true, hasCards: false, topicId: null })
   assert.deepEqual([saved.sourceKind, saved.ownWork, saved.rejectedItemIds, saved.exportedAt], ['github', true, [], '2026-10-13T00:00:00.000Z'])
   assert.match(calls[0].sql, /ON CONFLICT \(id\) DO UPDATE/)
-  assert.doesNotMatch(calls[0].sql.split('DO UPDATE')[1], /status|source_item_id/)
+  assert.match(calls[0].sql, /VALUES \(\$1, \$2, \$3, \$4, \$5, \$6, \$7, \$8, NOW\(\)\)/)
+  assert.doesNotMatch(calls[0].sql.split('DO UPDATE')[1], /status|source_item_id|content/)
   await listStudioDraftRecords('linked')
   assert.deepEqual(calls[1].params, ['linked'])
 })
@@ -196,4 +198,39 @@ test('rejectStudioDraftSuggestion remembers the note and only applies to suggest
   assert.equal(await unlinkStudioDraftRecord(draftRow.id), null)
   responder = () => ({ rows: [draftRow], rowCount: 1 })
   assert.equal((await unlinkStudioDraftRecord(draftRow.id)).status, 'pending')
+})
+
+const storedDraft = {
+  id: draftRow.id, source: { kind: 'topic', url: '', id: 'topic-1', title: '选题', author: '选题库', text: '选题：A', images: [], mode: 'manual', warnings: [], ownWork: false },
+  copy: { summary: 's', imageAnalysis: [], title: ' 我的草稿 ', body: '正文', tags: ['a'] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', cards: null, cardTheme: 'paper', topicId: null,
+}
+
+test('saveStudioDraftContent upserts content and summary fields without touching export or link state', async () => {
+  calls.length = 0
+  responder = () => ({ rows: [{ ...draftRow, exported_at: null, title: '我的草稿', has_content: true }], rowCount: 1 })
+  const summary = await saveStudioDraftContent(storedDraft)
+  assert.deepEqual([summary.title, summary.exportedAt, summary.hasContent, summary.status], ['我的草稿', null, true, 'pending'])
+  assert.equal(calls[0].params[1], '我的草稿')
+  assert.deepEqual(JSON.parse(calls[0].params[8]).copy.body, '正文')
+  assert.doesNotMatch(calls[0].sql.split('DO UPDATE')[1].split('RETURNING')[0], /exported_at|status|source_item_id/)
+  await saveStudioDraftContent({ ...storedDraft, copy: { ...storedDraft.copy, title: ' ' } })
+  assert.equal(calls[1].params[1], '选题')
+})
+
+test('draft summaries, content reads and deletes map rows and protect linked drafts', async () => {
+  responder = () => ({ rows: [{ ...draftRow, has_content: false }], rowCount: 1 })
+  assert.deepEqual((await listStudioDraftSummaries()).map((item) => [item.hasContent, item.exportedAt]), [[false, '2026-10-13T00:00:00.000Z']])
+  responder = () => ({ rows: [{ content: storedDraft }], rowCount: 1 })
+  assert.equal((await getStudioDraftContent(draftRow.id)).copy.body, '正文')
+  responder = () => ({ rows: [], rowCount: 0 })
+  assert.equal(await getStudioDraftContent(draftRow.id), null)
+
+  calls.length = 0
+  responder = () => ({ rows: [], rowCount: 1 })
+  assert.equal(await deleteStudioDraft(draftRow.id), 'deleted')
+  assert.match(calls[0].sql, /status <> 'linked'/)
+  responder = (sql) => sql.startsWith('DELETE') ? { rows: [], rowCount: 0 } : { rows: [{ status: 'linked' }], rowCount: 1 }
+  assert.equal(await deleteStudioDraft(draftRow.id), 'linked')
+  responder = () => ({ rows: [], rowCount: 0 })
+  assert.equal(await deleteStudioDraft(draftRow.id), 'missing')
 })
