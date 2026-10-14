@@ -10,6 +10,13 @@
     "build:turbopack": "pnpm --filter @redscope/web build:turbopack",
     "start": "pnpm --filter @redscope/web start",
     "typecheck": "pnpm --filter @redscope/web --filter @redscope/api --filter @redscope/xhs-worker typecheck",
-    "test:account": "pnpm --filter @redscope/parsers --filter @redscope/api --filter @redscope/web run test:account"
+    "test:account": "pnpm --filter @redscope/parsers --filter @redscope/api --filter @redscope/web run test:account",
+    "test": "pnpm -r run test"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "volta": {
+    "node": "24.19.0"
   }
 }

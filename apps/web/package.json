@@ -10,7 +10,8 @@
     "build:turbopack": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test:account": "node --import ./scripts/register-tsx.mjs --test components/dashboard/account-dashboard.test.mjs lib/account-profile-api.test.ts components/dashboard/account-profile-form.test.mjs lib/topics.test.ts components/dashboard/topics.test.mjs lib/published.test.ts components/dashboard/published.test.mjs"
+    "test:account": "node --import ./scripts/register-tsx.mjs --test components/dashboard/account-dashboard.test.mjs lib/account-profile-api.test.ts components/dashboard/account-profile-form.test.mjs lib/topics.test.ts components/dashboard/topics.test.mjs lib/published.test.ts components/dashboard/published.test.mjs",
+    "test": "node --import ./scripts/register-tsx.mjs --test \"lib/**/*.test.ts\" \"components/**/*.test.mjs\""
   },
   "dependencies": {
     "@base-ui/react": "^1.5.0",

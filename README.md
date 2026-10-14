@@ -109,6 +109,15 @@ Compose 从根目录 `.env` 读取变量替换值，但只向容器传入 `envir
 
 需要 Node.js 24、pnpm 11.19.0、Docker 与 Docker Compose。页面测试使用 Node 的 TSX 加载钩子，ZIP 测试还需要系统提供 `unzip`。
 
+运行与 CI 相同的检查（CI 在 PR 和推送到 master 时自动执行）：
+
+```bash
+pnpm typecheck
+pnpm test
+```
+
+pnpm 需要运行在 Node 24 上：项目通过 `.node-version`、`engines` 和 Volta 声明了版本，但用 Volta 全局安装的 pnpm 会固定使用安装时的 Node 版本。`pnpm exec node -v` 不是 24 时，部分页面测试会因 Node 22 的模块加载钩子问题失败。
+
 ```bash
 cp .env.example .env
 pnpm install --frozen-lockfile
