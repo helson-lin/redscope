@@ -28,7 +28,7 @@ registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context)
 } })
 const { saveSuggestionAsTopic } = await import('./content-diagnosis-dialog.tsx')
-const { TopicBoard } = await import('./topic-board.tsx')
+const { TopicBoard, TopicCard, topicColumns, topicSourceLabel } = await import('./topic-board.tsx')
 const { TopicCreateDialog } = await import('./topic-create-dialog.tsx')
 
 test('saveSuggestionAsTopic records the diagnosed note as the source and trims long titles', async () => {
@@ -52,4 +52,38 @@ test('topic create dialog renders the form only while open and lists content pil
   assert.match(html, /<option value="工具测评">工具测评<\/option>/)
   assert.doesNotMatch(html, /填写账号画像的内容支柱/)
   assert.match(renderToStaticMarkup(createElement(TopicCreateDialog, { open: true, pillars: [], onClose: noop, onCreated: noop })), /填写账号画像的内容支柱/)
+})
+
+test('topicSourceLabel names every topic source', () => {
+  assert.equal(topicSourceLabel({ source: 'diagnosis', sourceItemTitle: '笔记 A' }), '来自《笔记 A》的 AI 诊断')
+  assert.equal(topicSourceLabel({ source: 'diagnosis', sourceItemTitle: null }), '来自《笔记》的 AI 诊断')
+  assert.equal(topicSourceLabel({ source: 'chat', sourceItemTitle: null }), '来自 AI 助手')
+  assert.equal(topicSourceLabel({ source: 'feed', sourceItemTitle: null }), '来自选题池')
+  assert.equal(topicSourceLabel({ source: 'manual', sourceItemTitle: null }), '手动添加')
+})
+
+test('topicColumns orders statuses and hides dropped unless requested', () => {
+  assert.deepEqual(topicColumns(false).map((column) => column.key), ['idea', 'planned', 'drafting', 'published'])
+  assert.deepEqual(topicColumns(true).map((column) => column.label), ['想法', '已排期', '创作中', '已发布', '已放弃'])
+  assert.ok(topicColumns(false).every((column) => column.empty))
+})
+
+test('topic card shows score, risk note and source links for feed topics', () => {
+  const topic = {
+    id: '00000000-0000-4000-8000-000000000001', title: 'MCP 落地指南', angle: '选型视角', rationale: '为什么是现在：新规范', pillar: null, note: '需核实：国内可用性',
+    status: 'idea', source: 'feed', sourceItemId: null, sourceItemTitle: null, score: 81, sourceLinks: [{ title: 'MCP spec', url: 'https://a.example.com/1' }],
+    createdAt: '2026-10-14T00:00:00.000Z', updatedAt: '2026-10-14T00:00:00.000Z',
+  }
+  const noop = () => {}
+  const html = renderToStaticMarkup(createElement(TopicCard, { topic, pillars: [], onStatus: noop, onPillar: noop, onDelete: noop }))
+  assert.match(html, />81 分<\/span>MCP 落地指南/)
+  assert.match(html, /status-good-tint/)
+  assert.match(html, /满分 100，高分/)
+  assert.match(html, /来自选题池/)
+  assert.match(html, /需核实：国内可用性/)
+  assert.match(html, /href="https:\/\/a\.example\.com\/1" target="_blank" rel="noopener noreferrer"/)
+  assert.match(html, /href="\/studio\?topic=00000000-0000-4000-8000-000000000001"/)
+  const published = renderToStaticMarkup(createElement(TopicCard, { topic: { ...topic, status: 'published', score: null, source: 'manual' }, pillars: [], onStatus: noop, onPillar: noop, onDelete: noop }))
+  assert.doesNotMatch(published, /开始创作/)
+  assert.doesNotMatch(published, /需核实/)
 })

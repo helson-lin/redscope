@@ -2,6 +2,7 @@ import {
   BarChart3,
   FileText,
   History,
+  Inbox,
   LayoutDashboard,
   Lightbulb,
   Send,
@@ -20,6 +21,7 @@ export const navigation: NavGroup[] = [
     label: "工作台",
     items: [
       { label: "AI 助手", href: "/", icon: Sparkles },
+      { label: "选题池", href: "/feeds", icon: Inbox },
       { label: "选题库", href: "/topics", icon: Lightbulb },
       { label: "内容工坊", href: "/studio", icon: Sparkles },
       { label: "发布追踪", href: "/published", icon: Send },
