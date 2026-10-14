@@ -113,3 +113,14 @@ test('generation hint explains that regenerating keeps the current draft in the 
   assert.match(html, /重新生成会得到一篇新草稿，当前草稿仍保留在草稿箱/)
   assert.doesNotMatch(html, /草稿保存在此浏览器|重新生成会替换当前草稿/)
 })
+
+test('card editors offer source images and screenshot uploads, and show chosen images', async () => {
+  const cards = { cover: { title: '封面', subtitle: '', image: { kind: 'asset', id: '00000000-0000-4000-8000-000000000001' } }, cards: [{ heading: '一', points: ['要点'], image: null }, { heading: '二', points: ['要点'], image: null }] }
+  const github = 'https://raw.githubusercontent.com/o/r/main/shot.png'
+  const html = renderToStaticMarkup(createElement(StudioWorkspace, { initialDraft: { ...draft, source: { ...draft.source, cardImages: [github] }, cards } }))
+  assert.match(html, /src="\/api\/studio\/assets\/00000000-0000-4000-8000-000000000001"/)
+  assert.match(html, /移除配图/)
+  assert.ok(html.includes(`/api/studio/image?url=${encodeURIComponent(github)}`.replaceAll('&', '&amp;')))
+  assert.ok(html.includes(`/api/studio/image?url=${encodeURIComponent('https://pbs.twimg.com/media/example.jpg')}`))
+  assert.equal((html.match(/上传截图/g) ?? []).length >= 2, true)
+})

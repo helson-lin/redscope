@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { studioSourceSchema, type StudioSource } from '@redscope/contracts'
+import { studioGithubImageUrlSchema, studioSourceSchema, type StudioSource } from '@redscope/contracts'
 import { curlWebPage } from './web-tool.ts'
 
 // 推文以外的素材来源。只读取文字，不读取图片；读取结果统一成 StudioSource，交给同一个生成流程。
@@ -66,13 +66,52 @@ function cleanMarkdown(markdown: string) {
     .trim()
 }
 
-type GithubRepo = { full_name?: string; description?: string | null; stargazers_count?: number; language?: string | null; homepage?: string | null; topics?: string[]; archived?: boolean }
+/** 从 README 中提取的配图候选上限。 */
+export const maxReadmeImages = 8
+
+/**
+ * 从 README 中提取可以放进卡片的截图：相对路径按仓库分支解析为 raw.githubusercontent.com 地址，
+ * github.com 上的 blob/raw 链接转换为对应的原始文件地址；徽章、SVG、data URI 和其他域名的图片会被排除。
+ * @param markdown README 原文（Markdown 或内嵌 HTML）。
+ * @param owner 仓库所有者。
+ * @param repo 仓库名。
+ * @param ref 分支或标签，通常是默认分支。
+ * @returns 去重后的图片地址，按出现顺序，最多 maxReadmeImages 个，均满足 studioGithubImageUrlSchema。
+ */
+export function extractReadmeImages(markdown: string, owner: string, repo: string, ref: string): string[] {
+  const sources = [
+    ...[...markdown.matchAll(/!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+["'][^"']*["'])?\s*\)/g)].map((match) => ({ index: match.index ?? 0, src: match[1] })),
+    ...[...markdown.matchAll(/<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi)].map((match) => ({ index: match.index ?? 0, src: match[1] })),
+  ].sort((a, b) => a.index - b.index)
+  const base = `https://raw.githubusercontent.com/${owner}/${repo}/${ref}/`
+  const results: string[] = []
+  for (const { src } of sources) {
+    if (results.length >= maxReadmeImages) break
+    let resolved: string | null = null
+    if (/^https?:\/\//i.test(src)) {
+      const url = (() => { try { return new URL(src) } catch { return null } })()
+      if (!url) continue
+      const blob = url.hostname === 'github.com' ? url.pathname.match(/^\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+)$/) : null
+      resolved = blob ? `https://raw.githubusercontent.com/${blob[1]}/${blob[2]}/${blob[3]}` : url.href
+    } else if (!/^(data:|mailto:|#)/i.test(src)) {
+      // 路径中格式错误的 % 编码只跳过这一张图，不影响其余素材
+      let path: string
+      try { path = src.replace(/^\.?\//, '').split('/').map((part) => encodeURIComponent(decodeURIComponent(part))).join('/') } catch { continue }
+      if (path.split('/').includes('..')) continue
+      resolved = base + path
+    }
+    if (resolved && studioGithubImageUrlSchema.safeParse(resolved).success && !/badge/i.test(resolved) && !results.includes(resolved)) results.push(resolved)
+  }
+  return results
+}
+
+type GithubRepo = { default_branch?: string; full_name?: string; description?: string | null; stargazers_count?: number; language?: string | null; homepage?: string | null; topics?: string[]; archived?: boolean }
 type GithubRelease = { name?: string | null; tag_name?: string; published_at?: string | null; body?: string | null }
 
 /**
  * 通过 GitHub REST API 读取仓库简介、README 和（可选的）Release 说明，整理成素材。
  * @param value GitHub 链接，格式见 parseGithubUrl。
- * @returns kind 为 github 的素材；README 过长时截断并在 warnings 中说明。
+ * @returns kind 为 github 的素材；README 过长时截断并在 warnings 中说明；README 中的截图作为 cardImages 供卡片配图使用。
  * @throws Error 链接格式不正确、仓库不存在或为私有、触发频率限制、接口失败，或仓库没有任何可用文字时。
  * @remarks 只请求 api.github.com，配置了 GITHUB_TOKEN 时带上令牌；不读取代码与图片。
  */
@@ -88,7 +127,7 @@ export async function readGithubSource(value: string): Promise<StudioSource> {
       : githubRequest(link.release === 'latest' ? `${base}/releases/latest` : `${base}/releases/tags/${encodeURIComponent(link.release)}`, 'application/vnd.github+json'),
   ])
   const release = releaseText === null ? null : JSON.parse(releaseText) as GithubRelease
-  const warnings = ['只读取仓库简介、README 与 Release 说明，不读取代码和图片。']
+  const warnings = ['只读取仓库简介、README 与 Release 说明，不读取代码；README 中的截图只作为卡片配图候选，不交给模型分析。']
   if (link.release !== null && !release) warnings.push(link.release === 'latest' ? '仓库还没有发布任何 Release。' : `没有找到 Release「${link.release}」。`)
   if (repo.archived) warnings.push('该仓库已归档，不再维护。')
 
@@ -112,6 +151,7 @@ export async function readGithubSource(value: string): Promise<StudioSource> {
       text += `\n\nREADME：\n${readmeText.slice(0, room)}`
     }
   } else warnings.push('仓库没有 README。')
+  const cardImages = readme ? extractReadmeImages(readme, link.owner, link.repo, repo.default_branch || 'HEAD') : []
   if (!repo.description && !readmeText && !release?.body?.trim()) throw new Error('仓库没有简介、README 或 Release 说明，无法生成内容。请改用「粘贴文本」手动提供素材。')
 
   return studioSourceSchema.parse({
@@ -122,6 +162,7 @@ export async function readGithubSource(value: string): Promise<StudioSource> {
     author: link.owner,
     text: text.slice(0, maxSourceText),
     images: [],
+    cardImages,
     mode: 'api',
     warnings,
   })

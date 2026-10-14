@@ -6,8 +6,8 @@ import { createStudioRoutes } from './content-studio.ts'
 
 const request = studioCardsRequestSchema.parse({ kind: 'github', title: 'FanBar 管风扇', body: '我做了 FanBar，在菜单栏显示风扇转速。支持温控曲线。', tags: ['Mac工具'], ownWork: true })
 const cards = {
-  cover: { title: '菜单栏管 Mac 风扇', subtitle: '开源、免费' },
-  cards: [{ heading: '它能做什么', points: ['菜单栏显示风扇转速'] }, { heading: '控制方式', points: ['支持温控曲线'] }],
+  cover: { title: '菜单栏管 Mac 风扇', subtitle: '开源、免费', image: null },
+  cards: [{ heading: '它能做什么', points: ['菜单栏显示风扇转速'], image: null }, { heading: '控制方式', points: ['支持温控曲线'], image: null }],
 }
 
 async function withModel(responder: (body: Record<string, unknown>) => Response, run: () => Promise<void>, env: Record<string, string | undefined> = { DEEPSEEK_API_KEY: 'test' }) {
@@ -27,7 +27,7 @@ const reply = (content: unknown, finish = 'stop') => Response.json({ choices: [{
 
 test('parseGeneratedCards normalizes bullet strings and validates limits', () => {
   const parsed = parseGeneratedCards({ cover: { title: '标题' }, cards: [{ heading: 'A', points: '1. 第一点\n- 第二点\n\n' }, { heading: 'B', points: ['• 要点', '（2）另一点'] }] })
-  assert.deepEqual(parsed.cover, { title: '标题', subtitle: '' })
+  assert.deepEqual(parsed.cover, { title: '标题', subtitle: '', image: null })
   assert.deepEqual(parsed.cards.map((card) => card.points), [['第一点', '第二点'], ['要点', '另一点']])
   assert.throws(() => parseGeneratedCards([]), /需要 JSON 对象/)
   assert.throws(() => parseGeneratedCards({ cover: { title: '标题' }, cards: [cards.cards[0]] }), /卡片：内容为空或数量不足/)

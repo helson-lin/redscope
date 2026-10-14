@@ -7,6 +7,24 @@ const imageUrl = z.string().max(8192).url().refine((value) => {
 
 export const studioImageUrlSchema = imageUrl
 
+// GitHub 仓库里的图片（README 截图等），只接受直接返回图片的两个域名，并且必须是位图格式（不含 SVG）。
+const githubImageUrl = z.string().max(2000).url().refine((value) => {
+  const url = new URL(value)
+  return url.protocol === 'https:' && ['raw.githubusercontent.com', 'user-images.githubusercontent.com'].includes(url.hostname)
+    && !url.username && !url.password && (!url.port || url.port === '443') && /\.(png|jpe?g|gif|webp)$/i.test(url.pathname)
+}, '仅支持 GitHub 仓库中的 PNG、JPEG、GIF 或 WebP 图片')
+
+export const studioGithubImageUrlSchema = githubImageUrl
+/** 可以通过 /api/studio/image 代理读取的远程图片：X 原图或 GitHub 仓库图片。 */
+export const studioRemoteImageUrlSchema = z.union([imageUrl, githubImageUrl])
+
+/** 卡片与封面的配图：上传到对象存储的截图（asset），或素材自带的远程图片（remote）。 */
+export const studioCardImageSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('asset'), id: z.string().uuid() }),
+  z.object({ kind: z.literal('remote'), url: studioRemoteImageUrlSchema }),
+])
+export type StudioCardImage = z.infer<typeof studioCardImageSchema>
+
 // 素材来源：X 推文、GitHub 仓库/Release、公开网页文章、手动粘贴的文本，以及选题库里的选题。只有 X 推文支持原图。
 // 选题不是事实来源：按选题生成时，需要具体事实的地方由模型写成【待补充：…】占位，填完才能导出。
 export const studioSourceKindSchema = z.enum(['x', 'github', 'web', 'text', 'topic'])
@@ -51,6 +69,8 @@ export const studioSourceSchema = z.object({
   author: z.string().max(200),
   text: z.string().trim().max(16000),
   images: z.array(imageUrl).max(4),
+  /** 可以放进卡片的素材图片（目前来自 GitHub README），不作为发布参考图导出。 */
+  cardImages: z.array(githubImageUrl).max(8).default([]),
   mode: z.enum(['public', 'api', 'manual']),
   warnings: z.array(z.string().max(500)).max(10),
   ownWork: z.boolean().default(false),
@@ -90,11 +110,13 @@ export const studioPublicationCopySchema = studioCopySchema.pick({
 export const studioCoverSchema = z.object({
   title: z.string().trim().min(1).max(24),
   subtitle: z.string().trim().max(40).default(''),
+  image: studioCardImageSchema.nullable().default(null),
 })
 
 export const studioCardSchema = z.object({
   heading: z.string().trim().min(1).max(16),
   points: z.array(z.string().trim().min(1).max(60)).min(1).max(5),
+  image: studioCardImageSchema.nullable().default(null),
 })
 
 export const studioCardsSchema = z.object({
@@ -135,8 +157,8 @@ export type StudioDraft = z.infer<typeof studioDraftSchema>
 
 // 草稿箱保存的草稿：编辑过程中卡片文字可能暂时超长或为空，保存时放宽卡片限制，导出时再按 studioCardsSchema 严格校验。
 const storedCardsSchema = z.object({
-  cover: z.object({ title: z.string().max(500), subtitle: z.string().max(500).default('') }),
-  cards: z.array(z.object({ heading: z.string().max(500), points: z.array(z.string().max(2000)).max(20) })).max(12),
+  cover: z.object({ title: z.string().max(500), subtitle: z.string().max(500).default(''), image: studioCardImageSchema.nullable().default(null) }),
+  cards: z.array(z.object({ heading: z.string().max(500), points: z.array(z.string().max(2000)).max(20), image: studioCardImageSchema.nullable().default(null) })).max(12),
 })
 
 export const studioStoredDraftSchema = studioDraftSchema.extend({

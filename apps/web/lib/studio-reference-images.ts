@@ -1,4 +1,4 @@
-import { studioImageUrlSchema, type TweetSource } from '@redscope/contracts'
+import { studioRemoteImageUrlSchema, type TweetSource } from '@redscope/contracts'
 
 const imageTypes = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
 
@@ -18,12 +18,12 @@ export function referenceAuthor(source: TweetSource): string {
 
 /**
  * Create a same-origin image URL for safe browser preview and canvas export.
- * @param url X media URL; only HTTPS pbs.twimg.com/media paths are accepted.
+ * @param url X media URL (HTTPS pbs.twimg.com/media) or GitHub repository image (raw/user-images githubusercontent, bitmap formats).
  * @returns Authenticated API image proxy path with an encoded original URL.
  * @throws Error for an unsupported image URL. No requests or other side effects.
  */
 export function studioImageProxyUrl(url: string): string {
-  if (!studioImageUrlSchema.safeParse(url).success) throw new Error('原图链接格式不正确')
+  if (!studioRemoteImageUrlSchema.safeParse(url).success) throw new Error('原图链接格式不正确')
   return `/api/studio/image?url=${encodeURIComponent(url)}`
 }
 

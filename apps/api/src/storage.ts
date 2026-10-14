@@ -95,6 +95,34 @@ export async function uploadContentCover(input: {
   }
 }
 
+/**
+ * 保存内容工坊上传的截图（卡片配图）。
+ * @param id 截图 id（UUID），对象键为 studio-assets/<id>。
+ * @param bytes 已校验过格式与大小的图片内容。
+ * @param contentType 图片 MIME 类型。
+ * @throws 对象存储写入失败时抛出原始错误。
+ */
+export async function uploadStudioAsset(id: string, bytes: Uint8Array, contentType: string) {
+  await client.send(new PutObjectCommand({ Bucket: bucket, Key: `studio-assets/${id}`, Body: bytes, ContentLength: bytes.byteLength, ContentType: contentType }))
+}
+
+/**
+ * 读取内容工坊上传的截图。
+ * @param id 截图 id。
+ * @returns 图片内容流与 MIME 类型；对象不存在时返回 null。
+ * @throws 对象存储读取失败（不存在以外的错误）时抛出原始错误。
+ */
+export async function readStudioAsset(id: string): Promise<{ body: ReadableStream; contentType: string } | null> {
+  try {
+    const object = await client.send(new GetObjectCommand({ Bucket: bucket, Key: `studio-assets/${id}` }))
+    if (!object.Body) return null
+    return { body: object.Body.transformToWebStream(), contentType: object.ContentType ?? 'application/octet-stream' }
+  } catch (error) {
+    if ((error as { name?: string }).name === 'NoSuchKey') return null
+    throw error
+  }
+}
+
 export async function getStoredObject(key: string) {
   return client.send(new GetObjectCommand({ Bucket: bucket, Key: key }))
 }

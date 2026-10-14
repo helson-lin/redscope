@@ -6,6 +6,7 @@ import { studioCardsSchema, studioCardThemeSchema, studioDraftSchema, studioStor
 import { fetchDraftSummaries, fetchStoredDraft, fetchTopics, recordStudioDraft, saveStoredDraft, updateTopic } from '../../lib/import-api'
 import { latestDraftForTopic, parseStoredDraft } from '../../lib/drafts'
 import { DraftBoxDialog } from './draft-box-dialog'
+import { CardImagePicker } from './card-image-picker'
 import { studioDraftRecordInput } from '../../lib/published'
 import { topicStudioBrief, topicStudioDirection } from '../../lib/topics'
 import { cardThemes, renderStudioCards, studioCardsProblems } from '../../lib/studio-cards'
@@ -64,6 +65,8 @@ export function StudioWorkspace({ initialDraft = null, topicId = null, draftId =
   const [cardsBusy, setCardsBusy] = useState(false); const [includeCards, setIncludeCards] = useState(true)
   const [previews, setPreviews] = useState<string[]>([]); const [previewError, setPreviewError] = useState('')
   const cards = draft?.cards ?? null
+  // 素材自带、可以放进卡片的图片：X 原图与 GitHub README 截图
+  const imageCandidates = draft ? [...new Set([...draft.source.images, ...(draft.source.cardImages ?? [])])] : []
   const cardProblems = cards && includeCards ? studioCardsProblems(cards) : []
   // 导出与复制文案时，不导出卡片就不让卡片的编辑中状态影响文案校验
   const exportDraft = draft && (includeCards ? draft : { ...draft, cards: null })
@@ -346,16 +349,18 @@ export function StudioWorkspace({ initialDraft = null, topicId = null, draftId =
               <label className="block space-y-2 text-sm">封面标题 <span className="text-xs text-[var(--text-faint)]">{cards.cover.title.length}/24</span><input value={cards.cover.title} onChange={(event) => updateCards((current) => ({ ...current, cover: { ...current.cover, title: event.target.value } }))} className={inputClass} disabled={exporting} /></label>
               <label className="block space-y-2 text-sm">封面副标题 <span className="text-xs text-[var(--text-faint)]">选填 · {cards.cover.subtitle.length}/40</span><input value={cards.cover.subtitle} onChange={(event) => updateCards((current) => ({ ...current, cover: { ...current.cover, subtitle: event.target.value } }))} className={inputClass} disabled={exporting} /></label>
             </div>
+            <div className="space-y-1.5 text-sm"><span>封面配图 <span className="text-xs text-[var(--text-faint)]">选填</span></span><CardImagePicker label="封面" value={cards.cover.image} candidates={imageCandidates} disabled={exporting} onChange={(image) => updateCards((current) => ({ ...current, cover: { ...current.cover, image } }))} /></div>
             <ol className="space-y-3">{cards.cards.map((card, index) => <li key={index} className="space-y-2 rounded-lg bg-[var(--surface-subtle)] p-3">
               <div className="flex items-center gap-2"><span className="text-xs text-[var(--brand-accent)]">卡片 {index + 1}</span><input aria-label={`卡片 ${index + 1} 小标题`} value={card.heading} onChange={(event) => updateCard(index, { heading: event.target.value })} className={`${inputClass} py-1.5`} disabled={exporting} />
                 {cards.cards.length > 2 && <button type="button" aria-label={`删除卡片 ${index + 1}`} onClick={() => updateCards((current) => ({ ...current, cards: current.cards.filter((_, i) => i !== index) }))} disabled={exporting} className="rounded-lg p-2 text-[var(--text-faint)] hover:bg-[var(--surface-inset)] hover:text-[var(--status-critical-text)]"><Trash2 className="size-3.5" /></button>}</div>
               <textarea aria-label={`卡片 ${index + 1} 要点`} rows={Math.max(2, card.points.length)} value={card.points.join('\n')} onChange={(event) => updateCard(index, { points: event.target.value.split('\n') })} className={`${inputClass} leading-6`} disabled={exporting} />
+              <CardImagePicker label={`卡片 ${index + 1}`} value={card.image} candidates={imageCandidates} disabled={exporting} onChange={(image) => updateCard(index, { image })} />
             </li>)}</ol>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              {cards.cards.length < 6 ? <button type="button" onClick={() => updateCards((current) => ({ ...current, cards: [...current.cards, { heading: '新卡片', points: ['要点'] }] }))} disabled={exporting} className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)]"><Plus className="size-3.5" />添加卡片</button> : <span />}
+              {cards.cards.length < 6 ? <button type="button" onClick={() => updateCards((current) => ({ ...current, cards: [...current.cards, { heading: '新卡片', points: ['要点'], image: null }] }))} disabled={exporting} className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)]"><Plus className="size-3.5" />添加卡片</button> : <span />}
               <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={includeCards} onChange={(event) => setIncludeCards(event.target.checked)} disabled={exporting} className="accent-[var(--brand-accent)]" />导出时包含封面与卡片</label>
             </div>
-            <p className="text-xs leading-5 text-[var(--text-faint)]">每行一条要点，每张卡片 1-5 条。修改正文后可以重新生成，会覆盖当前卡片文字。</p>
+            <p className="text-xs leading-5 text-[var(--text-faint)]">每行一条要点，每张卡片 1-5 条。每张卡片和封面都可以加一张配图：素材自带的图片或上传的截图（最大 5 MB）。修改正文后可以重新生成，会覆盖当前卡片文字和配图。</p>
           </>}
         </section>
         <footer className="rounded-xl border border-[var(--border)] bg-[var(--card)] p-5"><div className="flex flex-wrap gap-3">

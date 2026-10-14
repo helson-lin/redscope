@@ -1,4 +1,5 @@
-import { studioCardsSchema, studioPlaceholderPattern, type StudioCard, type StudioCards, type StudioCardTheme, type StudioCover } from '@redscope/contracts'
+import { studioCardsSchema, studioPlaceholderPattern, type StudioCard, type StudioCardImage, type StudioCards, type StudioCardTheme, type StudioCover } from '@redscope/contracts'
+import { studioImageProxyUrl } from './studio-reference-images'
 
 // 封面与信息卡的模板渲染：固定 3:4 画布，文字由 AI 生成、用户可编辑，画面完全由模板决定。
 
@@ -20,7 +21,10 @@ const margin = 96
 const noLineStart = /^[，。！？；：、）」』》】〕…—,.!?;:)\]}%]/
 
 /** 绘制所需的最小 canvas 2D 接口，便于在测试中替换。 */
-export type CardContext = Pick<CanvasRenderingContext2D, 'font' | 'fillStyle' | 'textBaseline' | 'measureText' | 'fillText' | 'fillRect' | 'beginPath' | 'arc' | 'fill' | 'moveTo' | 'lineTo' | 'quadraticCurveTo' | 'closePath'>
+export type CardContext = Pick<CanvasRenderingContext2D, 'font' | 'fillStyle' | 'textBaseline' | 'measureText' | 'fillText' | 'fillRect' | 'beginPath' | 'arc' | 'fill' | 'moveTo' | 'lineTo' | 'quadraticCurveTo' | 'closePath' | 'drawImage' | 'save' | 'restore' | 'clip'>
+
+/** 已解码、可以绘制的配图（ImageBitmap 或已加载的图片元素）。 */
+export type CardImage = CanvasImageSource & { width: number; height: number }
 
 type Measure = (text: string) => number
 
@@ -99,6 +103,11 @@ export function fitText(context: Pick<CardContext, 'font' | 'measureText'>, text
 }
 
 function roundedRect(context: CardContext, x: number, y: number, width: number, height: number, radius: number) {
+  roundedRectPath(context, x, y, width, height, radius)
+  context.fill()
+}
+
+function roundedRectPath(context: CardContext, x: number, y: number, width: number, height: number, radius: number) {
   context.beginPath()
   context.moveTo(x + radius, y)
   context.lineTo(x + width - radius, y)
@@ -110,7 +119,33 @@ function roundedRect(context: CardContext, x: number, y: number, width: number, 
   context.lineTo(x, y + radius)
   context.quadraticCurveTo(x, y, x + radius, y)
   context.closePath()
-  context.fill()
+}
+
+/** 小图最多放大的倍数，避免截图被拉得太糊。 */
+export const maxImageUpscale = 2
+
+/**
+ * 在给定区域内按比例完整绘制配图（不裁剪），水平居中、圆角。
+ * @param context 画布上下文。
+ * @param image 已解码的配图。
+ * @param x 区域左边界。
+ * @param y 区域上边界（图片顶部对齐这里）。
+ * @param maxWidth 区域宽度。
+ * @param maxHeight 区域高度。
+ * @returns 实际绘制的高度；区域或图片尺寸无效时返回 0 且不绘制。
+ */
+export function drawContainedImage(context: CardContext, image: CardImage, x: number, y: number, maxWidth: number, maxHeight: number): number {
+  if (!image.width || !image.height || maxWidth <= 0 || maxHeight <= 0) return 0
+  const scale = Math.min(maxWidth / image.width, maxHeight / image.height, maxImageUpscale)
+  const width = Math.round(image.width * scale)
+  const height = Math.round(image.height * scale)
+  const left = Math.round(x + (maxWidth - width) / 2)
+  context.save()
+  roundedRectPath(context, left, y, width, height, Math.min(24, width / 2, height / 2))
+  context.clip()
+  context.drawImage(image, left, y, width, height)
+  context.restore()
+  return height
 }
 
 function drawLines(context: CardContext, lines: string[], x: number, y: number, lineHeight: number) {
@@ -119,16 +154,22 @@ function drawLines(context: CardContext, lines: string[], x: number, y: number, 
 }
 
 /**
- * 在画布上绘制封面：左上角强调色条、大标题、副标题和底部标注。
+ * 在画布上绘制封面：强调色条、大标题、副标题和底部标注。没有配图时标题区垂直居中并带装饰圆环；
+ * 有配图时标题在上、配图在下方剩余空间内完整显示。
  * @param context 1080×1440 画布的 2D 上下文。
  * @param cover 封面文字。
  * @param theme 模板配色。
  * @param label 可选的底部标注（如来源或账号名），为空时不绘制。
+ * @param image 可选的已解码配图。
  */
-export function drawCover(context: CardContext, cover: StudioCover, theme: CardThemeColors, label = '') {
+export function drawCover(context: CardContext, cover: Pick<StudioCover, 'title' | 'subtitle'>, theme: CardThemeColors, label = '', image: CardImage | null = null) {
   context.textBaseline = 'top'
   context.fillStyle = theme.background
   context.fillRect(0, 0, cardWidth, cardHeight)
+  if (image) {
+    drawCoverWithImage(context, cover, theme, label, image)
+    return
+  }
   context.fillStyle = theme.accent
   context.beginPath(); context.arc(cardWidth - 120, 210, 260, 0, Math.PI * 2); context.fill()
   context.fillStyle = theme.background
@@ -151,23 +192,49 @@ export function drawCover(context: CardContext, cover: StudioCover, theme: CardT
     context.fillStyle = theme.muted
     drawLines(context, subtitle.lines, margin, y + 56, subtitleLineHeight)
   }
-  if (label) {
-    const footer = fitText(context, label, { maxWidth: cardWidth - margin * 2, maxLines: 1, maxSize: 32, minSize: 26, weight: 500 })
+  drawCoverLabel(context, theme, label)
+}
+
+function drawCoverLabel(context: CardContext, theme: CardThemeColors, label: string) {
+  if (!label) return
+  const footer = fitText(context, label, { maxWidth: cardWidth - margin * 2, maxLines: 1, maxSize: 32, minSize: 26, weight: 500 })
+  context.fillStyle = theme.muted
+  context.fillText(footer.lines[0] ?? '', margin, cardHeight - margin - footer.size)
+}
+
+function drawCoverWithImage(context: CardContext, cover: Pick<StudioCover, 'title' | 'subtitle'>, theme: CardThemeColors, label: string, image: CardImage) {
+  // 标题与副标题收紧行数，把下方尽量多的空间留给配图
+  const title = fitText(context, cover.title, { maxWidth: cardWidth - margin * 2, maxLines: 2, maxSize: 104, minSize: 64, weight: 800 })
+  const subtitle = cover.subtitle ? fitText(context, cover.subtitle, { maxWidth: cardWidth - margin * 2, maxLines: 1, maxSize: 44, minSize: 32, weight: 500 }) : null
+  const top = 160
+  context.fillStyle = theme.accent
+  context.fillRect(margin, top, 120, 16)
+  context.font = `800 ${title.size}px ${fontFamily}`
+  context.fillStyle = theme.foreground
+  let y = drawLines(context, title.lines, margin, top + 64, Math.round(title.size * 1.25))
+  if (subtitle) {
+    context.font = `500 ${subtitle.size}px ${fontFamily}`
     context.fillStyle = theme.muted
-    context.fillText(footer.lines[0] ?? '', margin, cardHeight - margin - footer.size)
+    y = drawLines(context, subtitle.lines, margin, y + 32, Math.round(subtitle.size * 1.4))
   }
+  const imageTop = y + 64
+  const imageBottom = cardHeight - margin - (label ? 72 : 0)
+  drawContainedImage(context, image, margin, imageTop, cardWidth - margin * 2, imageBottom - imageTop)
+  drawCoverLabel(context, theme, label)
 }
 
 /**
- * 在画布上绘制一张信息卡：序号、小标题和要点面板（高度随内容），底部显示页码。
+ * 在画布上绘制一张信息卡：序号、小标题、可选配图和要点面板（高度随内容），底部显示页码。
+ * 有配图时配图放在小标题下方，并至少为要点留出 300 像素。
  * 要点统一缩小字号直到放进面板；最小字号仍放不下时，逐步把每条要点限制为 3、2、1 行并以省略号结尾。
  * @param context 1080×1440 画布的 2D 上下文。
  * @param card 卡片文字。
  * @param index 卡片序号（从 1 开始，不含封面）。
  * @param total 卡片总数（不含封面）。
  * @param theme 模板配色。
+ * @param image 可选的已解码配图。
  */
-export function drawCard(context: CardContext, card: StudioCard, index: number, total: number, theme: CardThemeColors) {
+export function drawCard(context: CardContext, card: Pick<StudioCard, 'heading' | 'points'>, index: number, total: number, theme: CardThemeColors, image: CardImage | null = null) {
   context.textBaseline = 'top'
   context.fillStyle = theme.background
   context.fillRect(0, 0, cardWidth, cardHeight)
@@ -179,8 +246,13 @@ export function drawCard(context: CardContext, card: StudioCard, index: number, 
   context.fillStyle = theme.foreground
   const headingBottom = drawLines(context, heading.lines, margin, margin + 96, Math.round(heading.size * 1.3))
 
-  const panelTop = headingBottom + 56
   const panelBottom = cardHeight - margin - 72
+  let panelTop = headingBottom + 56
+  if (image) {
+    const imageTop = headingBottom + 40
+    const drawn = drawContainedImage(context, image, margin, imageTop, cardWidth - margin * 2, Math.min(620, panelBottom - imageTop - 40 - 300))
+    if (drawn) panelTop = imageTop + drawn + 40
+  }
   const padding = 64
   const bulletIndent = 48
   const textWidth = cardWidth - margin * 2 - padding * 2 - bulletIndent
@@ -232,22 +304,57 @@ async function canvasToPng(draw: (context: CardContext) => void): Promise<Blob> 
 }
 
 /**
- * 把封面与全部卡片渲染成 PNG。
- * @param cards 封面与卡片文字。
+ * 把封面与全部卡片渲染成 PNG（含配图）。
+ * @param cards 封面与卡片文字及配图。
  * @param theme 模板名。
  * @param label 可选的封面底部标注。
+ * @param loadImage 读取配图的函数，默认 loadCardImage（测试时可替换）。
  * @returns 依次为封面、卡片 1…N 的 PNG Blob。
- * @throws Error 浏览器不支持 canvas 2D 或 PNG 编码失败时。
+ * @throws Error 浏览器不支持 canvas 2D、PNG 编码失败，或某张配图读取失败（错误信息指出是哪一张）时。
  * @remarks 使用浏览器字体与离屏 canvas，会先等待网页字体加载完成；不调用 AI。
  */
-export async function renderStudioCards(cards: StudioCards, theme: StudioCardTheme, label = ''): Promise<Blob[]> {
+export async function renderStudioCards(cards: StudioCards, theme: StudioCardTheme, label = '', loadImage: (image: StudioCardImage) => Promise<CardImage> = loadCardImage): Promise<Blob[]> {
   if (typeof document !== 'undefined' && document.fonts) await document.fonts.ready
   const colors = cardThemes[theme]
-  const images = [await canvasToPng((context) => drawCover(context, cards.cover, colors, label))]
+  const load = async (image: StudioCardImage | null | undefined, name: string) => {
+    if (!image) return null
+    try { return await loadImage(image) } catch (cause) { throw new Error(`${name}的配图读取失败：${cause instanceof Error ? cause.message : '未知错误'}`) }
+  }
+  const release = (image: CardImage | null) => { if (image && 'close' in image && typeof image.close === 'function') image.close() }
+  const coverImage = await load(cards.cover.image, '封面')
+  const images = [await canvasToPng((context) => drawCover(context, cards.cover, colors, label, coverImage)).finally(() => release(coverImage))]
   for (const [index, card] of cards.cards.entries()) {
-    images.push(await canvasToPng((context) => drawCard(context, card, index + 1, cards.cards.length, colors)))
+    const image = await load(card.image, `卡片 ${index + 1} `)
+    images.push(await canvasToPng((context) => drawCard(context, card, index + 1, cards.cards.length, colors, image)).finally(() => release(image)))
   }
   return images
+}
+
+/**
+ * 配图在浏览器中可读取的同源地址。
+ * @param image 配图引用。
+ * @returns 上传的截图为 /api/studio/assets/:id，远程图片为经过鉴权的图片代理地址。
+ * @throws Error 远程图片地址不是允许的 X 或 GitHub 图片时。
+ */
+export function cardImageUrl(image: StudioCardImage): string {
+  return image.kind === 'asset' ? `/api/studio/assets/${encodeURIComponent(image.id)}` : studioImageProxyUrl(image.url)
+}
+
+/**
+ * 读取并解码配图。
+ * @param image 配图引用。
+ * @returns 解码后的 ImageBitmap，用完由调用方关闭。
+ * @throws Error 请求失败（带服务端错误信息）、不是图片或无法解码时。
+ */
+export async function loadCardImage(image: StudioCardImage): Promise<CardImage> {
+  const response = await fetch(cardImageUrl(image))
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string } | null
+    throw new Error(body?.error || `HTTP ${response.status}`)
+  }
+  const blob = await response.blob()
+  if (!blob.type.startsWith('image/')) throw new Error('返回的不是图片')
+  try { return await createImageBitmap(blob) } catch { throw new Error('图片无法解码') }
 }
 
 /**
