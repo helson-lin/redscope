@@ -33,15 +33,27 @@ function jitterViewport() {
   }
 }
 
+/**
+ * 判断浏览器请求是否需要拦截。创作者中心登录页会加载背景视频，在 Apple Silicon（M4）上的 ARM Linux 容器里，
+ * Chromium 解码这些视频时会执行容器不支持的指令（SIGILL），导致整个页面崩溃；worker 用不到视频，直接拦截。
+ * @param resourceType Playwright 的请求资源类型，例如 document、image、media。
+ * @returns 视频和音频（media）返回 true，其余返回 false。
+ */
+export function shouldBlockRequest(resourceType: string): boolean {
+  return resourceType === 'media'
+}
+
 export async function newCreatorContext(storageState?: string): Promise<BrowserContext> {
   const browser = await getBrowser()
-  return browser.newContext({
+  const context = await browser.newContext({
     storageState: storageState ? JSON.parse(storageState) : undefined,
     viewport: jitterViewport(),
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',
     acceptDownloads: true,
   })
+  await context.route('**/*', (route) => shouldBlockRequest(route.request().resourceType()) ? route.abort() : route.fallback())
+  return context
 }
 
 // 拟人化随机延迟：所有固定 sleep 都改为区间内取随机值，避免请求节奏呈机器特征
