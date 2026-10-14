@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { studioCardsRequestSchema, studioImageUrlSchema, studioRequestSchema, studioSourceKindLabels, tweetSourceSchema, type StudioDraft, type StudioRequest, type StudioSource, type StudioSourceKind, type TweetSource } from '@redscope/contracts'
+import { studioCardsRequestSchema, studioRemoteImageUrlSchema, studioRequestSchema, studioSourceKindLabels, tweetSourceSchema, type StudioDraft, type StudioRequest, type StudioSource, type StudioSourceKind, type TweetSource } from '@redscope/contracts'
 import { parseGeneratedStudioCopy } from './studio-copy.ts'
 import { completionFailure, readJson, studioTextModel } from './studio-model.ts'
 import { generateStudioCards } from './studio-cards.ts'
@@ -35,9 +35,31 @@ function meaningfulTweetText(text: string) {
   return /[\p{L}\p{N}]/u.test(withoutLinks) ? withoutLinks : ''
 }
 
+/**
+ * 按文件头识别图片格式，不信任文件名或 Content-Type。
+ * @param bytes 文件内容。
+ * @returns image/png、image/jpeg、image/gif 或 image/webp；无法识别时返回 null。
+ */
+export function detectImageType(bytes: Uint8Array): string | null {
+  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (data.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return 'image/png'
+  if (data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return 'image/jpeg'
+  if (['GIF87a', 'GIF89a'].includes(data.subarray(0, 6).toString('ascii'))) return 'image/gif'
+  if (data.subarray(0, 4).toString('ascii') === 'RIFF' && data.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp'
+  return null
+}
+
+/** 上传截图的大小上限。 */
+export const maxStudioAssetBytes = 5 * 1024 * 1024
+
+export type StudioAssetStore = {
+  save: (id: string, bytes: Uint8Array, contentType: string) => Promise<void>
+  read: (id: string) => Promise<{ body: ReadableStream | Uint8Array; contentType: string } | null>
+}
+
 async function downloadTweetImage(url: string, index: number): Promise<string> {
-  // Only validated X media hosts are fetched, without following redirects.
-  tweetSourceSchema.shape.images.element.parse(url)
+  // Only validated X media and GitHub image hosts are fetched, without following redirects.
+  studioRemoteImageUrlSchema.parse(url)
   const label = `第 ${index + 1} 张原图`
   const limit = 8 * 1024 * 1024 // Four base64 images stay below the provider's 48 MiB request cap.
   let response: Response
@@ -73,10 +95,7 @@ async function downloadTweetImage(url: string, index: number): Promise<string> {
   } finally { await reader.cancel().catch(() => undefined); reader.releaseLock() }
   const bytes = Buffer.concat(chunks)
   // Verify actual bytes so HTML errors or a misleading Content-Type are not sent as images.
-  const mime = bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ? 'image/png'
-    : bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? 'image/jpeg'
-    : ['GIF87a', 'GIF89a'].includes(bytes.subarray(0, 6).toString('ascii')) ? 'image/gif'
-    : bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP' ? 'image/webp' : null
+  const mime = detectImageType(bytes)
   if (!mime) throw new Error(`${label}不是支持的 JPEG、PNG、GIF 或 WebP 图片，可能返回了错误页面。`)
   return `data:${mime};base64,${bytes.toString('base64')}`
 }
@@ -244,14 +263,38 @@ ${imageOnly ? '这是一条纯图片推文，没有有效文字正文。图片�
 /**
  * 创建 Studio 路由。
  * @param options.loadAccountContext 可选，生成草稿前读取账号上下文；失败时记录日志并按无上下文生成。
- * @returns Hono 子应用，包含 GET /image、POST /generate（生成草稿）与 POST /cards（生成封面与卡片文字）。
+ * @param options.assets 可选，截图（卡片配图）的存储；未提供时上传与读取截图返回 503。
+ * @returns Hono 子应用，包含 GET /image（X 原图与 GitHub 图片代理）、POST /generate（生成草稿）、POST /cards（生成封面与卡片文字）、
+ * POST /assets（上传截图，multipart 字段 file，最大 5 MB，只接受 PNG/JPEG/GIF/WebP）与 GET /assets/:id（读取截图）。
  */
-export function createStudioRoutes(options: { loadAccountContext?: () => Promise<string> } = {}) {
+export function createStudioRoutes(options: { loadAccountContext?: () => Promise<string>; assets?: StudioAssetStore } = {}) {
+  const smallBody = bodyLimit({ maxSize: 64 * 1024, onError: (context) => context.json({ error: '素材请求超过 64 KB' }, 413) })
+  const assetBody = bodyLimit({ maxSize: maxStudioAssetBytes + 64 * 1024, onError: (context) => context.json({ error: '截图超过 5 MB' }, 413) })
   return new Hono()
-    .use('*', bodyLimit({ maxSize: 64 * 1024, onError: (context) => context.json({ error: '素材请求超过 64 KB' }, 413) }))
+    .use('*', (context, next) => context.req.method === 'POST' && context.req.path.endsWith('/assets') ? assetBody(context, next) : smallBody(context, next))
+    .post('/assets', async (context) => {
+      if (!options.assets) return context.json({ error: '没有配置截图存储' }, 503)
+      const body = await context.req.parseBody().catch(() => null)
+      const file = body?.file
+      if (!(file instanceof File)) return context.json({ error: '请选择要上传的截图' }, 400)
+      if (file.size > maxStudioAssetBytes) return context.json({ error: '截图超过 5 MB' }, 413)
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      const contentType = detectImageType(bytes)
+      if (!contentType) return context.json({ error: '只支持 PNG、JPEG、GIF 或 WebP 图片' }, 400)
+      const id = randomUUID()
+      await options.assets.save(id, bytes, contentType)
+      return context.json({ data: { id } }, 201)
+    })
+    .get('/assets/:id', async (context) => {
+      const id = context.req.param('id')
+      if (!options.assets) return context.json({ error: '没有配置截图存储' }, 503)
+      const asset = /^[0-9a-f-]{36}$/i.test(id) ? await options.assets.read(id) : null
+      if (!asset) return context.json({ error: '截图不存在' }, 404)
+      return new Response(asset.body as BodyInit, { headers: { 'Content-Type': asset.contentType, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' } })
+    })
     .get('/image', async (context) => {
-      const parsed = studioImageUrlSchema.safeParse(context.req.query('url'))
-      if (!parsed.success) return context.json({ error: '仅支持当前 X 原图地址' }, 400)
+      const parsed = studioRemoteImageUrlSchema.safeParse(context.req.query('url'))
+      if (!parsed.success) return context.json({ error: '仅支持 X 原图或 GitHub 仓库中的图片地址' }, 400)
       try {
         const data = await downloadTweetImage(parsed.data, 0)
         const comma = data.indexOf(',')

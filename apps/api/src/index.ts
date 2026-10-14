@@ -54,6 +54,8 @@ import {
   checkObjectStorage,
   deleteStoredObject,
   getStoredObject,
+  readStudioAsset,
+  uploadStudioAsset,
   uploadContentCover,
 } from "./storage.ts";
 import {
@@ -90,6 +92,7 @@ app.use("/api/*", authGuard);
 app.route(
   "/api/studio",
   createStudioRoutes({
+    assets: { save: uploadStudioAsset, read: readStudioAsset },
     loadAccountContext: async () => {
       const [profile, notes, records] = await Promise.all([
         getAccountProfile(),

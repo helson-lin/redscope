@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { studioDraftSchema, studioRequestSchema, studioSourceSchema } from '@redscope/contracts'
-import { maxSourceText, parseGithubUrl, readGithubSource, readTextSource, readTopicSource, readWebSource } from './studio-sources.ts'
+import { extractReadmeImages, maxReadmeImages, maxSourceText, parseGithubUrl, readGithubSource, readTextSource, readTopicSource, readWebSource } from './studio-sources.ts'
 
 async function withFetch(responder: typeof fetch, run: () => Promise<void>, env: Record<string, string | undefined> = {}) {
   const originalFetch = globalThis.fetch
@@ -49,6 +49,7 @@ test('readGithubSource combines repo, release notes and cleaned README', async (
     assert.match(source.text, /Release：温控曲线（v1\.2\.0，发布于 2026-10-01）\n- 支持温控曲线/)
     assert.match(source.text, /README：\n# FanBar\n\n实时显示风扇转速。/)
     assert.doesNotMatch(source.text, /hidden|a\.png/)
+    assert.deepEqual(source.cardImages, ['https://raw.githubusercontent.com/helson-lin/fanbar/HEAD/a.png'])
   }, { GITHUB_TOKEN: 'gh-test' })
   assert.ok(requests.every(({ url }) => url.startsWith('https://api.github.com/repos/helson-lin/fanbar')))
   assert.equal(requests[0].headers.Authorization, 'Bearer gh-test')
@@ -143,4 +144,27 @@ test('readTopicSource turns a topic brief into a link-less source titled by the 
   assert.equal(studioRequestSchema.safeParse({ kind: 'topic' }).success, false)
   assert.equal(studioRequestSchema.safeParse({ kind: 'topic', text: '选题：A' }).success, true)
   assert.equal(studioSourceSchema.safeParse({ ...source }).success, true)
+})
+
+test('extractReadmeImages resolves screenshots and drops badges, SVGs, escapes and foreign hosts', () => {
+  const markdown = [
+    '<img src="Assets/icon.png" width="120">',
+    '<img src="https://img.shields.io/badge/license-MIT-blue">',
+    '![menu](docs/screenshots/menu.jpg)',
+    '![spaced](./docs/a%20b.png "title")',
+    '![blob](https://github.com/o/r/blob/main/x.webp)',
+    '![raw](https://raw.githubusercontent.com/o/r/main/y.gif)',
+    '![escape](../secret.png)', '![svg](logo.svg)', '![foreign](https://evil.example/x.png)', '![bad](%E0%A4%A.png)',
+    '![dup](docs/screenshots/menu.jpg)', '![data](data:image/png;base64,AAAA)',
+  ].join('\n')
+  assert.deepEqual(extractReadmeImages(markdown, 'helson-lin', 'FanBar', 'main'), [
+    'https://raw.githubusercontent.com/helson-lin/FanBar/main/Assets/icon.png',
+    'https://raw.githubusercontent.com/helson-lin/FanBar/main/docs/screenshots/menu.jpg',
+    'https://raw.githubusercontent.com/helson-lin/FanBar/main/docs/a%20b.png',
+    'https://raw.githubusercontent.com/o/r/main/x.webp',
+    'https://raw.githubusercontent.com/o/r/main/y.gif',
+  ])
+  const many = Array.from({ length: 12 }, (_, i) => `![s${i}](shot-${i}.png)`).join('\n')
+  assert.equal(extractReadmeImages(many, 'o', 'r', 'main').length, maxReadmeImages)
+  assert.deepEqual(extractReadmeImages('没有图片', 'o', 'r', 'main'), [])
 })

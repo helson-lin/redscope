@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { studioRequestSchema, tweetSourceSchema } from '@redscope/contracts'
-import { createStudioRoutes, generateStudioDraft, maxGenerationAttempts, parseTweetUrl, readStudioSource, readTweetSource, studioRoutes, validateStudioRequestUrl } from './content-studio.ts'
+import { createStudioRoutes, detectImageType, generateStudioDraft, maxGenerationAttempts, maxStudioAssetBytes, parseTweetUrl, readStudioSource, readTweetSource, studioRoutes, validateStudioRequestUrl } from './content-studio.ts'
 
 const url = 'https://x.com/example/status/1234567890123456789'
 const photo = 'https://pbs.twimg.com/media/example.jpg'
@@ -16,7 +16,7 @@ async function mockProvider(run: () => Promise<void>, responder: typeof fetch, c
   const previous = names.map((name) => process.env[name])
   names.forEach((name) => delete process.env[name])
   Object.assign(process.env, config)
-  globalThis.fetch = (url, init) => String(url).startsWith('https://pbs.twimg.com/media/') ? imageResponder(url, init) : responder(url, init)
+  globalThis.fetch = (url, init) => /^https:\/\/(pbs\.twimg\.com\/media|raw\.githubusercontent\.com)\//.test(String(url)) ? imageResponder(url, init) : responder(url, init)
   try { await run() } finally {
     globalThis.fetch = originalFetch
     names.forEach((name, index) => { if (previous[index] === undefined) delete process.env[name]; else process.env[name] = previous[index] })
@@ -482,4 +482,61 @@ test('topic sources generate a framework with placeholders instead of invented f
     return completion(copy)
   }, { DEEPSEEK_API_KEY: 'test' })
   assert.doesNotThrow(() => validateStudioRequestUrl(studioRequestSchema.parse({ kind: 'topic', text: '选题：A' })))
+})
+
+test('detectImageType trusts file signatures only', () => {
+  assert.equal(detectImageType(png), 'image/png')
+  assert.equal(detectImageType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), 'image/jpeg')
+  assert.equal(detectImageType(new TextEncoder().encode('GIF89a....')), 'image/gif')
+  assert.equal(detectImageType(new TextEncoder().encode('RIFF....WEBPVP8 ')), 'image/webp')
+  assert.equal(detectImageType(new TextEncoder().encode('<html>not an image</html>')), null)
+  assert.equal(detectImageType(new Uint8Array()), null)
+})
+
+test('screenshot uploads are validated, stored by id and served back', async () => {
+  const stored = new Map<string, { bytes: Uint8Array; contentType: string }>()
+  const routes = createStudioRoutes({ assets: {
+    save: async (id, bytes, contentType) => { stored.set(id, { bytes, contentType }) },
+    read: async (id) => stored.get(id) ? { body: stored.get(id)!.bytes, contentType: stored.get(id)!.contentType } : null,
+  } })
+  const upload = (blob: Blob, name = 'shot.png') => { const form = new FormData(); form.append('file', blob, name); return routes.request('/assets', { method: 'POST', body: form }) }
+
+  const created = await upload(new Blob([png]))
+  assert.equal(created.status, 201)
+  const { data } = await created.json() as { data: { id: string } }
+  assert.match(data.id, /^[0-9a-f-]{36}$/)
+  const served = await routes.request(`/assets/${data.id}`)
+  assert.deepEqual([served.status, served.headers.get('content-type'), served.headers.get('x-content-type-options')], [200, 'image/png', 'nosniff'])
+  assert.deepEqual(new Uint8Array(await served.arrayBuffer()), new Uint8Array(png))
+
+  assert.equal((await upload(new Blob(['<svg></svg>']), 'x.svg')).status, 400)
+  assert.equal((await routes.request('/assets', { method: 'POST', body: new FormData() })).status, 400)
+  assert.equal((await upload(new Blob([png, new Uint8Array(maxStudioAssetBytes)]))).status, 413)
+  assert.equal((await routes.request('/assets/00000000-0000-4000-8000-000000000000')).status, 404)
+  assert.equal((await routes.request('/assets/not-an-id')).status, 404)
+  // 截图上传不受素材请求 64 KB 的限制，其他接口仍然受限
+  assert.equal((await upload(new Blob([png, new Uint8Array(200 * 1024)]))).status, 201)
+  assert.equal((await routes.request('/generate', { method: 'POST', body: 'a'.repeat(65537) })).status, 413)
+})
+
+test('screenshot routes report missing storage', async () => {
+  const routes = createStudioRoutes()
+  const form = new FormData(); form.append('file', new Blob([png]), 'shot.png')
+  assert.equal((await routes.request('/assets', { method: 'POST', body: form })).status, 503)
+  assert.equal((await routes.request('/assets/00000000-0000-4000-8000-000000000000')).status, 503)
+})
+
+test('image proxy serves GitHub repository images and still rejects other hosts', async () => {
+  const github = 'https://raw.githubusercontent.com/helson-lin/FanBar/main/docs/screenshots/menu.jpg'
+  await mockProvider(async () => {
+    const response = await studioRoutes.request(`/image?url=${encodeURIComponent(github)}`)
+    assert.deepEqual([response.status, response.headers.get('content-type')], [200, 'image/png'])
+  }, async () => { throw new Error('should not call the model') }, {}, async (request, init) => {
+    assert.equal(String(request), github)
+    assert.equal(init?.redirect, 'error')
+    return new Response(png)
+  })
+  for (const url of ['https://evil.example/x.png', 'https://raw.githubusercontent.com/o/r/main/logo.svg', 'http://raw.githubusercontent.com/o/r/main/a.png']) {
+    assert.equal((await studioRoutes.request(`/image?url=${encodeURIComponent(url)}`)).status, 400, url)
+  }
 })

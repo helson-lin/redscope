@@ -452,3 +452,17 @@ export async function saveStoredDraft(draft: StudioStoredDraft) {
 export async function deleteStoredDraft(id: string) {
   await parseResponse(await fetch(`/api/drafts/${encodeURIComponent(id)}`, { method: 'DELETE' }))
 }
+
+/**
+ * 上传一张截图作为卡片配图。
+ * @param file 图片文件（PNG、JPEG、GIF 或 WebP，最大 5 MB，服务端按文件头校验）。
+ * @returns 截图 id，用于 { kind: 'asset', id } 配图引用。
+ * @throws Error 文件过大、格式不支持、截图存储未配置或请求失败时（带服务端错误信息）。
+ */
+export async function uploadStudioAsset(file: File) {
+  const body = new FormData()
+  body.append('file', file)
+  const response = await parseResponse(await fetch('/api/studio/assets', { method: 'POST', body }))
+  const payload = await response.json() as { data: { id: string } }
+  return payload.data.id
+}

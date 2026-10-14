@@ -7,7 +7,7 @@ import { formatPercentile, groupTrackedDrafts, studioDraftRecordInput } from './
 const id = '00000000-0000-4000-8000-000000000001'
 const topicId = '00000000-0000-4000-8000-000000000002'
 const draft: StudioDraft = {
-  source: { kind: 'github', title: 'a/b', ownWork: true, id: 'a-b', url: 'https://github.com/a/b', author: 'a', text: '原文', images: [], mode: 'api', warnings: [] },
+  source: { kind: 'github', title: 'a/b', ownWork: true, id: 'a-b', url: 'https://github.com/a/b', author: 'a', text: '原文', images: [], cardImages: [], mode: 'api', warnings: [] },
   copy: { summary: 's', imageAnalysis: [], title: ' 我的标题 ', body: '正文', tags: ['开发'] },
   imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', cards: null, cardTheme: 'paper', id, topicId: null,
 }
@@ -28,7 +28,7 @@ test('studioDraftRecordInput uses the edited title, draft traits and the current
     id, title: '我的标题', sourceKind: 'github', sourceTitle: 'a/b', sourceUrl: 'https://github.com/a/b', ownWork: true, hasCards: false, topicId,
   })
   assert.equal(studioDraftRecordInput({ ...draft, topicId }).topicId, topicId)
-  assert.equal(studioDraftRecordInput({ ...draft, cards: { cover: { title: 't', subtitle: '' }, cards: [] } }).hasCards, true)
+  assert.equal(studioDraftRecordInput({ ...draft, cards: { cover: { title: 't', subtitle: '', image: null }, cards: [] } }).hasCards, true)
   assert.equal(studioDraftRecordInput({ ...draft, copy: { ...draft.copy, title: ' ' } }).title, 'a/b')
   assert.throws(() => studioDraftRecordInput({ ...draft, id: undefined }), /缺少 id/)
 })
