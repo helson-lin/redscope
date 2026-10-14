@@ -7,8 +7,8 @@ import { formatPercentile, groupTrackedDrafts, studioDraftRecordInput } from './
 const id = '00000000-0000-4000-8000-000000000001'
 const topicId = '00000000-0000-4000-8000-000000000002'
 const draft: StudioDraft = {
-  source: { kind: 'github', title: 'a/b', ownWork: true, id: 'a-b', url: 'https://github.com/a/b', author: 'a', text: '原文', images: [], cardImages: [], mode: 'api', warnings: [] },
-  copy: { summary: 's', imageAnalysis: [], title: ' 我的标题 ', body: '正文', tags: ['开发'] },
+  source: { kind: 'github', title: 'a/b', ownWork: true, id: 'a-b', url: 'https://github.com/a/b', author: 'a', text: '原文', images: [], cardImages: [], references: [], mode: 'api', warnings: [] },
+  copy: { summary: 's', imageAnalysis: [], title: ' 我的标题 ', body: '正文', tags: ['开发'], factChecks: [] },
   imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', cards: null, cardTheme: 'paper', id, topicId: null,
 }
 const record = {
