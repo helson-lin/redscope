@@ -87,3 +87,29 @@ test('topic drafts select the topic kind with a brief instead of a link field', 
   assert.match(html, /选题说明/); assert.match(html, /【待补充】/)
   assert.doesNotMatch(html, /X 推文链接|来源链接/)
 })
+
+test('studio header offers the draft box and a new blank draft instead of clearing', () => {
+  const html = renderToStaticMarkup(createElement(StudioWorkspace, { initialDraft: draft }))
+  assert.match(html, />草稿箱</); assert.match(html, />新建草稿</)
+  assert.doesNotMatch(html, /清除草稿/)
+  assert.doesNotMatch(html, /role="dialog"/)
+})
+
+test('route passes a single draft id to the workspace', async () => {
+  assert.equal((await StudioPage({ searchParams: Promise.resolve({ draft: 'd1' }) })).props.draftId, 'd1')
+  assert.equal((await StudioPage({ searchParams: Promise.resolve({ draft: ['a', 'b'] }) })).props.draftId, null)
+})
+
+test('draft box dialog renders a loading state only while open', async () => {
+  const { DraftBoxDialog } = await import('./draft-box-dialog.tsx')
+  const props = { currentId: null, onClose() {}, onOpen() {}, onDeleted() {} }
+  assert.equal(renderToStaticMarkup(createElement(DraftBoxDialog, { ...props, open: false })), '')
+  const html = renderToStaticMarkup(createElement(DraftBoxDialog, { ...props, open: true }))
+  assert.match(html, /role="dialog"/); assert.match(html, /草稿箱/); assert.match(html, /正在读取草稿箱/)
+})
+
+test('generation hint explains that regenerating keeps the current draft in the draft box', () => {
+  const html = renderToStaticMarkup(createElement(StudioWorkspace, { initialDraft: draft }))
+  assert.match(html, /重新生成会得到一篇新草稿，当前草稿仍保留在草稿箱/)
+  assert.doesNotMatch(html, /草稿保存在此浏览器|重新生成会替换当前草稿/)
+})

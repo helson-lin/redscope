@@ -49,7 +49,7 @@ export function trackDrafts(records: StudioDraftRecord[], notes: BenchmarkItem[]
 }
 
 /**
- * 为待关联的草稿匹配笔记：标题规范化后一致的直接关联（并把来源选题标记为已发布），相似的标记为待确认。
+ * 为已导出、待关联的草稿匹配笔记：标题规范化后一致的直接关联（并把来源选题标记为已发布），相似的标记为待确认。
  * @param store 数据访问函数。
  * @param notes 可选的候选笔记；不传时读取最新笔记列表。
  * @returns 本次新关联与新建议的数量。
@@ -58,7 +58,8 @@ export function trackDrafts(records: StudioDraftRecord[], notes: BenchmarkItem[]
 export async function runDraftMatching(store: PublishedStore, notes?: BenchmarkItem[]): Promise<{ linked: number; suggested: number }> {
   const [records, candidates] = await Promise.all([store.listRecords(), notes ? Promise.resolve(notes) : store.latestNotes()])
   const taken = new Set(records.map((record) => record.sourceItemId).filter((id): id is string => Boolean(id)))
-  const pending = records.filter((record) => record.status === 'pending')
+  // 只有导出过的草稿才可能已经发布；仍在草稿箱里编辑的不参与匹配
+  const pending = records.flatMap((record) => record.status === 'pending' && record.exportedAt ? [{ ...record, exportedAt: record.exportedAt }] : [])
   const matches = matchDraftsToNotes(pending, candidates.map((note) => ({ id: note.id, title: note.title, publishedAt: note.publishedAt })), taken)
   const result = { linked: 0, suggested: 0 }
   for (const match of matches) {
@@ -80,7 +81,7 @@ export async function runDraftMatching(store: PublishedStore, notes?: BenchmarkI
 const idSchema = z.string().uuid()
 
 /**
- * 创建发布追踪路由：GET / 列表（附表现数据）、POST / 记录草稿、POST /match 立即匹配、
+ * 创建发布追踪路由：GET / 已导出草稿的列表（附表现数据）、POST / 记录草稿、POST /match 立即匹配、
  * POST /:id/link 确认建议或手动关联、POST /:id/reject 否决建议、POST /:id/unlink 取消关联。
  * @param store 数据访问函数。
  * @param now 返回当前时间的函数，便于测试。
@@ -91,7 +92,7 @@ export function createPublishedRoutes(store: PublishedStore, now: () => Date = (
   return new Hono()
     .get('/', async (context) => {
       const [records, notes] = await Promise.all([store.listRecords(), store.latestNotes()])
-      return context.json({ data: trackDrafts(records, notes, now()) })
+      return context.json({ data: trackDrafts(records.filter((record) => record.exportedAt), notes, now()) })
     })
     .post('/', async (context) => {
       const parsed = studioDraftRecordInputSchema.safeParse(await context.req.json().catch(() => null))

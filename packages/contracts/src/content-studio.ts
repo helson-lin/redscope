@@ -132,6 +132,18 @@ export type StudioSource = z.infer<typeof studioSourceSchema>
 export type TweetSource = StudioSource
 export type StudioCopy = z.infer<typeof studioCopySchema>
 export type StudioDraft = z.infer<typeof studioDraftSchema>
+
+// 草稿箱保存的草稿：编辑过程中卡片文字可能暂时超长或为空，保存时放宽卡片限制，导出时再按 studioCardsSchema 严格校验。
+const storedCardsSchema = z.object({
+  cover: z.object({ title: z.string().max(500), subtitle: z.string().max(500).default('') }),
+  cards: z.array(z.object({ heading: z.string().max(500), points: z.array(z.string().max(2000)).max(20) })).max(12),
+})
+
+export const studioStoredDraftSchema = studioDraftSchema.extend({
+  id: z.string().uuid(),
+  cards: storedCardsSchema.nullable().default(null),
+})
+export type StudioStoredDraft = z.infer<typeof studioStoredDraftSchema>
 export type StudioCover = z.infer<typeof studioCoverSchema>
 export type StudioCard = z.infer<typeof studioCardSchema>
 export type StudioCards = z.infer<typeof studioCardsSchema>

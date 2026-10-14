@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:studio": "node --import ./scripts/register-tsx.mjs --test lib/studio-export.test.ts lib/studio-cards.test.ts components/dashboard/studio-workspace.test.mjs",
+    "test:studio": "node --import ./scripts/register-tsx.mjs --test lib/studio-export.test.ts lib/studio-cards.test.ts components/dashboard/studio-workspace.test.mjs lib/drafts.test.ts",
     "dev": "next dev",
     "build": "next build --webpack",
     "build:turbopack": "next build",

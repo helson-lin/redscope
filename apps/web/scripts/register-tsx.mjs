@@ -6,8 +6,10 @@ import ts from 'typescript'
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier.startsWith('.') && context.parentURL) {
-      const url = new URL(specifier, context.parentURL)
+    // tsconfig 的 @/* 路径别名指向 apps/web 根目录
+    const aliased = specifier.startsWith('@/') ? new URL(`../${specifier.slice(2)}`, import.meta.url).href : null
+    if ((aliased || specifier.startsWith('.')) && context.parentURL) {
+      const url = new URL(aliased ?? specifier, context.parentURL)
       if (!/\.[a-z]+$/i.test(url.pathname)) {
         for (const extension of ['.ts', '.tsx']) {
           const candidate = new URL(url.href + extension)

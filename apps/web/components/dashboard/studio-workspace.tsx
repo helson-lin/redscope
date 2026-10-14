@@ -1,9 +1,11 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, CheckCircle2, Download, LayoutTemplate, Lightbulb, Link2, Loader2, Plus, Sparkles, Trash2 } from 'lucide-react'
-import { studioCardsSchema, studioCardThemeSchema, studioDraftSchema, studioSourceKindLabels, studioSourceKindSchema, type StudioCard, type StudioCards, type StudioDraft, type StudioSourceKind, type Topic } from '@redscope/contracts'
-import { fetchTopics, recordStudioDraft, updateTopic } from '../../lib/import-api'
+import { ArrowUpRight, CheckCircle2, Download, FilePlus2, FolderOpen, LayoutTemplate, Lightbulb, Link2, Loader2, Plus, Sparkles, Trash2 } from 'lucide-react'
+import { studioCardsSchema, studioCardThemeSchema, studioDraftSchema, studioStoredDraftSchema, studioSourceKindLabels, studioSourceKindSchema, type StudioCard, type StudioCards, type StudioDraft, type StudioSourceKind, type Topic } from '@redscope/contracts'
+import { fetchDraftSummaries, fetchStoredDraft, fetchTopics, recordStudioDraft, saveStoredDraft, updateTopic } from '../../lib/import-api'
+import { latestDraftForTopic, parseStoredDraft } from '../../lib/drafts'
+import { DraftBoxDialog } from './draft-box-dialog'
 import { studioDraftRecordInput } from '../../lib/published'
 import { topicStudioBrief, topicStudioDirection } from '../../lib/topics'
 import { cardThemes, renderStudioCards, studioCardsProblems } from '../../lib/studio-cards'
@@ -32,14 +34,17 @@ function download(bytes: Uint8Array, name: string) {
  * Display the material-to-Xiaohongshu editor (X post, GitHub repo, web article or pasted text), source analysis,
  * original X reference images and export actions.
  * @param props.initialDraft Optional schema-valid initial draft for embedded previews and tests.
- * @param props.topicId Optional topic-library id; prefills the creative direction, moves the topic to
- * 「创作中」 and offers marking it 「已发布」. An unknown id shows an inline error and the editor still works.
+ * @param props.topicId Optional topic-library id; opens that topic's latest unpublished draft from the draft box when
+ * one exists, otherwise prefills a topic-based draft. Moves the topic to 「创作中」 and offers marking it 「已发布」.
+ * An unknown id shows an inline error and the editor still works.
+ * @param props.draftId Optional draft-box id to open; takes precedence over topicId and the browser cache.
  * @returns An accessible responsive creation workspace.
  * @remarks Preserves overlong generated text, identifies exact publication issues and
- * blocks export until edits meet platform limits. User actions fetch authenticated generation, save a local draft, write the
+ * blocks export until edits meet platform limits. Drafts autosave to the server draft box (about 1 s after the last edit) and to
+ * this browser as a cache; generating a new draft keeps earlier ones in the draft box. User actions fetch authenticated generation, write the
  * clipboard and download a ZIP; errors are displayed inline. Never publishes a note.
  */
-export function StudioWorkspace({ initialDraft = null, topicId = null }: { initialDraft?: StudioDraft | null; topicId?: string | null } = {}) {
+export function StudioWorkspace({ initialDraft = null, topicId = null, draftId = null }: { initialDraft?: StudioDraft | null; topicId?: string | null; draftId?: string | null } = {}) {
   const [kind, setKind] = useState<StudioSourceKind>(initialDraft?.source.kind ?? 'x')
   const [url, setUrl] = useState(initialDraft?.source.url ?? '')
   const [text, setText] = useState(''); const [images, setImages] = useState(''); const [direction, setDirection] = useState('')
@@ -52,6 +57,10 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
   const [busy, setBusy] = useState(false); const [exporting, setExporting] = useState(false)
   const [error, setError] = useState(''); const [notice, setNotice] = useState(''); const [restored, setRestored] = useState(false)
   const [topic, setTopic] = useState<Topic | null>(null)
+  const [draftBoxOpen, setDraftBoxOpen] = useState(false)
+  const [saveState, setSaveState] = useState<{ status: 'idle' | 'saving' | 'saved' | 'invalid' | 'error'; at?: string }>({ status: 'idle' })
+  // 最近一次已保存（或刚从服务端打开）的草稿内容，内容没变时不重复保存
+  const lastSaved = useRef('')
   const [cardsBusy, setCardsBusy] = useState(false); const [includeCards, setIncludeCards] = useState(true)
   const [previews, setPreviews] = useState<string[]>([]); const [previewError, setPreviewError] = useState('')
   const cards = draft?.cards ?? null
@@ -62,36 +71,81 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
   const publicationProblems = draft ? studioPublicationProblems(draft.copy) : []
   const authorInvalid = Boolean(selectedImages.length && addWatermark && !/^@?[A-Za-z0-9_]{1,50}$/.test(author.trim()))
 
+  // 把一篇完整草稿放进编辑器，并同步素材区、话题、水印等派生状态
+  function applyDraft(next: StudioDraft) {
+    lastSaved.current = JSON.stringify(next)
+    setDraft(next); setSelectedImages(next.source.images); setAuthor(referenceAuthor(next.source)); setTagsText(next.copy.tags.map((tag) => `#${tag}`).join(' '))
+    setKind(next.source.kind); setUrl(next.source.url); setOwnWork(next.source.ownWork); setAddWatermark(!next.source.ownWork)
+    setText(next.source.mode === 'manual' && (next.source.kind === 'text' || next.source.kind === 'topic') ? next.source.text : '')
+  }
+
+  async function openStoredDraft(id: string, message = '已打开草稿箱中的草稿') {
+    const stored = await fetchStoredDraft(id)
+    applyDraft(stored); setNotice(message); setError('')
+    if (stored.topicId) fetchTopics().then((topics) => setTopic(topics.find((item) => item.id === stored.topicId) ?? null)).catch(() => setTopic(null))
+    else setTopic(null)
+    return stored
+  }
+
   useEffect(() => {
-    if (!initialDraft) {
+    if (!initialDraft && !draftId && !topicId) {
       try {
         const stored = localStorage.getItem(storageKey)
-        if (stored) {
-          const parsed = studioDraftSchema.safeParse(JSON.parse(stored))
-          if (parsed.success) { setDraft(parsed.data); setSelectedImages(parsed.data.source.images); setAuthor(referenceAuthor(parsed.data.source)); setTagsText(parsed.data.copy.tags.map((tag) => `#${tag}`).join(' ')); setKind(parsed.data.source.kind); setUrl(parsed.data.source.url); setOwnWork(parsed.data.source.ownWork); setAddWatermark(!parsed.data.source.ownWork); setNotice('已恢复此浏览器中的草稿') }
-        }
+        const parsed = stored ? parseStoredDraft(JSON.parse(stored)) : null
+        // 浏览器缓存里的草稿不一定在服务端草稿箱里（例如草稿箱上线前生成的），恢复后保存一次
+        if (parsed) { applyDraft(parsed); lastSaved.current = ''; setNotice('已恢复此浏览器中的草稿') }
       } catch { /* Storage may be unavailable; editor still works. */ }
     }
     setRestored(true)
     return () => request.current?.abort()
-  }, [initialDraft])
+  }, [initialDraft, draftId, topicId])
 
   useEffect(() => {
-    if (!topicId) return
+    if (!draftId) return
+    openStoredDraft(draftId).catch((cause) => setError(cause instanceof Error ? `草稿打开失败：${cause.message}` : '草稿打开失败'))
+  }, [draftId])
+
+  useEffect(() => {
+    if (!topicId || draftId) return
     let cancelled = false
-    fetchTopics().then(async (topics) => {
+    Promise.all([fetchTopics(), fetchDraftSummaries().catch(() => [])]).then(async ([topics, summaries]) => {
       const found = topics.find((item) => item.id === topicId)
       if (cancelled) return
       if (!found) { setError('没有找到这个选题，可能已被删除'); return }
-      // 默认直接按选题创作；需要时仍可切换成推文、GitHub 等素材，创作方向里保留选题信息
-      setTopic(found); setDirection(topicStudioDirection(found)); setKind('topic'); setText(topicStudioBrief(found)); setUrl('')
+      setTopic(found); setDirection(topicStudioDirection(found))
+      const existing = latestDraftForTopic(summaries, found.id)
+      if (existing) {
+        // 这个选题已经写过：打开最近的草稿继续，而不是覆盖
+        await openStoredDraft(existing.id, '已打开这个选题之前的草稿，可以继续编辑').catch((cause) => setError(cause instanceof Error ? `草稿打开失败：${cause.message}` : '草稿打开失败'))
+        if (!cancelled) setTopic(found)
+      } else {
+        // 默认直接按选题创作；需要时仍可切换成推文、GitHub 等素材，创作方向里保留选题信息
+        lastSaved.current = ''; setDraft(null); setKind('topic'); setText(topicStudioBrief(found)); setUrl('')
+      }
       if (found.status === 'idea' || found.status === 'planned') {
         const saved = await updateTopic(found.id, { status: 'drafting' })
         if (!cancelled) setTopic(saved)
       }
     }).catch((cause) => { if (!cancelled) setError(cause instanceof Error ? `选题读取失败：${cause.message}` : '选题读取失败') })
     return () => { cancelled = true }
-  }, [topicId])
+  }, [topicId, draftId])
+
+  // 自动保存到服务端草稿箱：停止编辑约 1 秒后保存；内容没变不保存；不合规（如字段为空）时提示而不保存
+  useEffect(() => {
+    if (!restored || !draft) return
+    if (!draft.id) { setDraft({ ...draft, id: crypto.randomUUID() }); return }
+    const serialized = JSON.stringify(draft)
+    if (serialized === lastSaved.current) return
+    const parsed = studioStoredDraftSchema.safeParse(draft)
+    if (!parsed.success) { setSaveState({ status: 'invalid' }); return }
+    const timer = setTimeout(() => {
+      setSaveState({ status: 'saving' })
+      saveStoredDraft(parsed.data)
+        .then(() => { lastSaved.current = serialized; setSaveState({ status: 'saved', at: new Date().toISOString() }) })
+        .catch(() => setSaveState({ status: 'error' }))
+    }, 800)
+    return () => clearTimeout(timer)
+  }, [draft, restored])
 
   useEffect(() => {
     if (!cards) { setPreviews([]); return }
@@ -138,7 +192,7 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
   useEffect(() => {
     if (!restored || !draft) return
     // Keep the last restorable draft while an edit temporarily leaves fields empty.
-    if (!studioDraftSchema.safeParse(draft).success) return
+    if (!draft.id || !studioStoredDraftSchema.safeParse(draft).success) return
     try { localStorage.setItem(storageKey, JSON.stringify(draft)) }
     catch { setNotice('浏览器无法保存草稿，请及时导出发布包') }
   }, [draft, restored])
@@ -152,7 +206,7 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
       const body = await response.json()
       if (!response.ok) throw new Error(body.error || '生成失败')
       const parsed = studioDraftSchema.parse(body.data)
-      setDraft({ ...parsed, topicId: topic?.id ?? null }); setAddWatermark(!parsed.source.ownWork); setSelectedImages(parsed.source.images); setAuthor(referenceAuthor(parsed.source)); setTagsText(parsed.copy.tags.map((tag) => `#${tag}`).join(' ')); setNotice(parsed.source.images.length ? '草稿已生成，可以修改文案、选择原图和作者水印后导出' : '草稿已生成，可以修改文案后导出')
+      setDraft({ ...parsed, topicId: topic?.id ?? null }); setAddWatermark(!parsed.source.ownWork); setSelectedImages(parsed.source.images); setAuthor(referenceAuthor(parsed.source)); setTagsText(parsed.copy.tags.map((tag) => `#${tag}`).join(' ')); setNotice(`${parsed.source.images.length ? '草稿已生成，可以修改文案、选择原图和作者水印后导出' : '草稿已生成，可以修改文案后导出'}。编辑内容会自动保存到草稿箱${draft ? '，之前的草稿也保留在草稿箱' : ''}`)
     } catch (cause) { if (request.current === controller) setError(cause instanceof Error && cause.name === 'AbortError' ? '生成已取消或超时，可重试' : cause instanceof Error ? cause.message : '生成失败') }
     finally { clearTimeout(timer); if (request.current === controller) { setBusy(false); request.current = null } }
   }
@@ -183,15 +237,35 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
     if (draft) setDraft({ ...draft, copy: { ...draft.copy, [key]: value } })
   }
 
-  function reset() {
-    setDraft(null); setSelectedImages([]); setAuthor(''); setTagsText(''); setUrl(''); setText(''); setImages(''); setDirection(''); setOwnWork(false); setAddWatermark(true); setError(''); setNotice('草稿已清除')
+  // 新建空白草稿：只清空编辑器，之前的草稿仍在服务端草稿箱
+  function reset(message = '已新建空白草稿，之前的草稿保留在草稿箱') {
+    lastSaved.current = ''
+    setDraft(null); setSelectedImages([]); setAuthor(''); setTagsText(''); setUrl(''); setText(''); setImages(''); setDirection(''); setOwnWork(false); setAddWatermark(true); setError(''); setNotice(message); setTopic(null); setSaveState({ status: 'idle' })
     try { localStorage.removeItem(storageKey) } catch { /* No storage to clear. */ }
+    if (window.location.search) window.history.replaceState(null, '', '/studio')
   }
+
+  async function openFromDraftBox(id: string) {
+    try {
+      await openStoredDraft(id)
+      window.history.replaceState(null, '', `/studio?draft=${id}`)
+    } catch (cause) { setError(cause instanceof Error ? `草稿打开失败：${cause.message}` : '草稿打开失败') }
+  }
+
+  const saveLabel = saveState.status === 'saving' ? '正在保存…'
+    : saveState.status === 'saved' && saveState.at ? `已保存到草稿箱 · ${new Date(saveState.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}`
+    : saveState.status === 'invalid' ? '有字段为空，暂未保存'
+    : saveState.status === 'error' ? '保存失败，下次编辑时重试'
+    : ''
 
   return <div className="mx-auto w-full max-w-7xl space-y-6 p-4 pb-12 md:p-8">
     <header className="flex flex-wrap items-end justify-between gap-4">
       <div><p className="mb-2 text-xs font-medium tracking-[.16em] text-[var(--brand-accent)]">REDSCOPE / CREATE</p><h1 className="text-2xl font-semibold tracking-tight">一份素材，一篇新笔记。</h1><p className="mt-2 text-sm text-[var(--text-secondary)]">从 X 推文、GitHub 项目、网页文章或你自己的文字出发，整理成适合小红书的文案。</p></div>
-      <span className="rounded-full bg-[var(--surface-inset)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">只依据素材 · 保留来源</span>
+      <div className="flex flex-wrap items-center gap-2">
+        {saveLabel && <span role="status" className={`text-xs ${saveState.status === 'error' || saveState.status === 'invalid' ? 'text-[var(--status-warn-text)]' : 'text-[var(--text-faint)]'}`}>{saveLabel}</span>}
+        <button type="button" onClick={() => setDraftBoxOpen(true)} className={`${buttonClass} border border-[var(--border)] py-2 hover:bg-[var(--surface-subtle)]`}><FolderOpen className="size-4" />草稿箱</button>
+        <button type="button" onClick={() => reset()} disabled={busy || exporting} className={`${buttonClass} border border-[var(--border)] py-2 hover:bg-[var(--surface-subtle)]`}><FilePlus2 className="size-4" />新建草稿</button>
+      </div>
     </header>
     {topic && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--card)] px-4 py-3 text-sm">
       <span className="flex min-w-0 items-center gap-2"><Lightbulb className="size-4 shrink-0 text-[var(--brand-accent)]" /><span className="truncate">正在为选题「{topic.title}」创作 · {topic.status === 'published' ? '已发布' : '创作中'}</span></span>
@@ -220,7 +294,7 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
         </div></details>}
         <button type="submit" disabled={busy || exporting || (kind === 'text' || kind === 'topic' ? !text.trim() : !url.trim())} className={`${buttonClass} w-full bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]`}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}{busy ? '正在读取与创作…' : draft ? '重新生成草稿' : '生成小红书草稿'}</button>
         {busy && <button type="button" onClick={() => request.current?.abort()} className={`${buttonClass} w-full bg-[var(--surface-inset)]`}>取消生成</button>}
-        <p className="text-xs leading-5 text-[var(--text-faint)]">重新生成会替换当前草稿。{kind === 'x' ? '纯图片推文将依据画面内容创作，无法读取图片时会提示失败。' : ''}草稿保存在此浏览器。</p>
+        <p className="text-xs leading-5 text-[var(--text-faint)]">重新生成会得到一篇新草稿，当前草稿仍保留在草稿箱。{kind === 'x' ? '纯图片推文将依据画面内容创作，无法读取图片时会提示失败。' : ''}编辑内容会自动保存到草稿箱。</p>
       </form>
       {!draft ? <section className="flex min-h-[480px] flex-col justify-center rounded-xl border border-dashed border-[var(--border-strong)] p-8 md:p-12">
         <span className="text-xs tracking-widest text-[var(--text-faint)]">从素材到发布</span><h2 className="mt-4 text-xl font-medium">把有价值的观点，变成自己的表达。</h2><p className="mt-3 max-w-md text-sm leading-7 text-[var(--text-secondary)]">提供一条推文、一个 GitHub 项目、一篇网页文章或一段文字，自动提炼要点、改写成中文文案。推文的原图可以带作者署名一起导出。</p><ol className="mt-8 grid gap-4 sm:grid-cols-3">{['分析素材', '编辑文案与署名', '导出文案和参考图'].map((item, i) => <li key={item} className="space-y-3 rounded-lg bg-[var(--surface-inset)] p-4"><span className="text-xs text-[var(--brand-accent)]">0{i + 1}</span><p className="text-sm">{item}</p></li>)}</ol>
@@ -288,9 +362,9 @@ export function StudioWorkspace({ initialDraft = null, topicId = null }: { initi
           <button type="button" onClick={exportBundle} disabled={busy || exporting || publicationProblems.length > 0 || authorInvalid || cardProblems.length > 0} className={`${buttonClass} bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]`}>{exporting ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}{exporting ? '正在导出…' : '导出发布包 ZIP'}</button>
           <button type="button" onClick={copyText} disabled={busy || exporting || publicationProblems.length > 0} className={`${buttonClass} border border-[var(--border)] hover:bg-[var(--surface-subtle)]`}>复制文案</button>
           <a href="https://creator.xiaohongshu.com/publish/publish" target="_blank" rel="noreferrer" className={`${buttonClass} border border-[var(--border)] hover:bg-[var(--surface-subtle)]`}>前往小红书发布 <ArrowUpRight className="size-4" /></a>
-          <button type="button" onClick={reset} disabled={busy || exporting} className={`${buttonClass} text-[var(--muted-foreground)] hover:bg-[var(--surface-subtle)]`}>清除草稿</button>
         </div><p className="mt-4 text-xs leading-5 text-[var(--muted-foreground)]">发布包包含文案、所选参考图、可编辑草稿和来源说明。按需上传参考图并粘贴文案后，在平台确认发布；当前未接入自动发布。导出或复制文案时会记录到「发布追踪」，导入笔记列表后按标题自动关联发布后的数据。</p></footer>
       </div>}
     </div>
+    <DraftBoxDialog open={draftBoxOpen} currentId={draft?.id ?? null} onClose={() => setDraftBoxOpen(false)} onOpen={(id) => void openFromDraftBox(id)} onDeleted={(id) => { if (id === draft?.id) reset('已删除当前草稿') }} />
   </div>
 }

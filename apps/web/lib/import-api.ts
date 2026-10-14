@@ -1,4 +1,4 @@
-import { accountProfileSchema, type AccountProfileUpdate, studioDraftRecordSchema, trackedDraftListSchema, type StudioDraftRecordInput, topicListSchema, topicSchema, type TopicCreateInput, type TopicStatus, type TopicUpdate, appSettingsSchema, type AppSettingsUpdate, contentItemGrowthListSchema, contentItemSchema, contentItemSnapshotListSchema, importSummaryListSchema, noteDetailSummarySchema, type ContentItem, type ContentItemUpdate, xhsConnectionSchema, xhsImportResultSchema, xhsLoginAttemptSchema, type XhsImportResult } from '@redscope/contracts'
+import { accountProfileSchema, type AccountProfileUpdate, studioDraftSummarySchema, studioDraftSummaryListSchema, studioStoredDraftSchema, type StudioStoredDraft, studioDraftRecordSchema, trackedDraftListSchema, type StudioDraftRecordInput, topicListSchema, topicSchema, type TopicCreateInput, type TopicStatus, type TopicUpdate, appSettingsSchema, type AppSettingsUpdate, contentItemGrowthListSchema, contentItemSchema, contentItemSnapshotListSchema, importSummaryListSchema, noteDetailSummarySchema, type ContentItem, type ContentItemUpdate, xhsConnectionSchema, xhsImportResultSchema, xhsLoginAttemptSchema, type XhsImportResult } from '@redscope/contracts'
 
 type ImportResponse = {
   data: XhsImportResult
@@ -403,4 +403,52 @@ export function rejectTrackedDraft(id: string) {
  */
 export function unlinkTrackedDraft(id: string) {
   return draftAction(id, 'unlink')
+}
+
+/**
+ * 读取草稿箱列表（按最近更新倒序）。
+ * @returns 草稿箱列表项。
+ * @throws Error 请求失败或响应格式不符时。
+ */
+export async function fetchDraftSummaries() {
+  const response = await parseResponse(await fetch('/api/drafts'))
+  const body = await response.json() as { data: unknown }
+  return studioDraftSummaryListSchema.parse(body.data)
+}
+
+/**
+ * 读取草稿箱中某篇草稿的完整内容。
+ * @param id 草稿 id。
+ * @returns 草稿。
+ * @throws Error 草稿不存在、没有保存内容、内容不兼容或请求失败时。
+ */
+export async function fetchStoredDraft(id: string) {
+  const response = await parseResponse(await fetch(`/api/drafts/${encodeURIComponent(id)}`))
+  const body = await response.json() as { data: unknown }
+  return studioStoredDraftSchema.parse(body.data)
+}
+
+/**
+ * 把草稿保存到草稿箱（新建或覆盖同 id 的草稿）。
+ * @param draft 带 id 的草稿。
+ * @returns 保存后的草稿箱列表项。
+ * @throws Error 请求失败（带服务端错误信息）或响应格式不符时。
+ */
+export async function saveStoredDraft(draft: StudioStoredDraft) {
+  const response = await parseResponse(await fetch(`/api/drafts/${encodeURIComponent(draft.id)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ draft }),
+  }))
+  const body = await response.json() as { data: unknown }
+  return studioDraftSummarySchema.parse(body.data)
+}
+
+/**
+ * 从草稿箱删除草稿。
+ * @param id 草稿 id。
+ * @throws Error 草稿已关联发布笔记（需先取消关联）、不存在或请求失败时。
+ */
+export async function deleteStoredDraft(id: string) {
+  await parseResponse(await fetch(`/api/drafts/${encodeURIComponent(id)}`, { method: 'DELETE' }))
 }

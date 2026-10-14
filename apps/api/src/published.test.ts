@@ -122,3 +122,11 @@ test('reject only applies to suggestions and unlink resets a link', async () => 
   assert.equal((await routes.request(`/${id(9)}/unlink`, { method: 'POST' })).status, 404)
   assert.equal((await routes.request('/bad/reject', { method: 'POST' })).status, 404)
 })
+
+test('drafts that were never exported are not matched or listed by the tracker', async () => {
+  const store = memoryStore([record(1, '还在编辑', { exportedAt: null }), record(2, '已导出')], [note('n1', '还在编辑', 1), note('n2', '已导出', 1)])
+  assert.deepEqual(await runDraftMatching(store), { linked: 1, suggested: 0 })
+  assert.deepEqual(store.records.map((item) => [item.title, item.status]), [['还在编辑', 'pending'], ['已导出', 'linked']])
+  const list = await (await createPublishedRoutes(store, () => now).request('/')).json() as { data: StudioDraftRecord[] }
+  assert.deepEqual(list.data.map((item) => item.title), ['已导出'])
+})
