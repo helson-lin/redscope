@@ -7,8 +7,8 @@ import { draftStatusLabel, latestDraftForTopic, parseStoredDraft } from './draft
 const id = '00000000-0000-4000-8000-0000000000b1'
 const topicId = '00000000-0000-4000-8000-0000000000b2'
 const draft: StudioStoredDraft = {
-  id, source: { kind: 'topic', url: '', id: 'topic-1', title: '选题', author: '选题库', text: '选题：A', images: [], cardImages: [], mode: 'manual', warnings: [], ownWork: false },
-  copy: { summary: 's', imageAnalysis: [], title: '标题', body: '正文', tags: ['a'] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', cards: null, cardTheme: 'paper', topicId,
+  id, source: { kind: 'topic', url: '', id: 'topic-1', title: '选题', author: '选题库', text: '选题：A', images: [], cardImages: [], references: [], mode: 'manual', warnings: [], ownWork: false },
+  copy: { summary: 's', imageAnalysis: [], title: '标题', body: '正文', tags: ['a'], factChecks: [] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z', cards: null, cardTheme: 'paper', topicId,
 }
 const summary = (extra: Partial<StudioDraftSummary>): StudioDraftSummary => ({
   id, title: '标题', sourceKind: 'topic', sourceTitle: '选题', topicId, status: 'pending', exportedAt: null, linkedAt: null, updatedAt: '2026-10-13T00:00:00.000Z', hasContent: true, ...extra,

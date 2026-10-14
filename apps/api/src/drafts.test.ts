@@ -5,8 +5,8 @@ import { createDraftRoutes, type DraftStore } from './drafts.ts'
 
 const id = '00000000-0000-4000-8000-0000000000a1'
 const draft: StudioStoredDraft = {
-  id, source: { kind: 'text', url: '', id: 'text-1', title: '', author: '手动提供', text: '原文', images: [], cardImages: [], mode: 'manual', warnings: [], ownWork: false },
-  copy: { summary: 's', imageAnalysis: [], title: '标题', body: '正文', tags: ['a'] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z',
+  id, source: { kind: 'text', url: '', id: 'text-1', title: '', author: '手动提供', text: '原文', images: [], cardImages: [], references: [], mode: 'manual', warnings: [], ownWork: false },
+  copy: { summary: 's', imageAnalysis: [], title: '标题', body: '正文', tags: ['a'], factChecks: [] }, imageMode: 'text-only', generatedAt: '2026-10-13T00:00:00.000Z',
   // 编辑中的卡片可以暂时超出导出限制
   cards: { cover: { title: '封面'.repeat(20), subtitle: '', image: null }, cards: [{ heading: '一张', points: [''], image: null }] }, cardTheme: 'ink', topicId: null,
 }

@@ -22,7 +22,7 @@ const sourceFields: Record<StudioSourceKind, { label: string; placeholder: strin
   github: { label: 'GitHub 链接', placeholder: 'https://github.com/用户名/仓库名', hint: '读取仓库简介、README；链接到某个 Release 时同时读取更新说明。' },
   web: { label: '网页文章链接', placeholder: 'https://…', hint: '读取公开网页的正文文字。需要登录或由脚本渲染的页面可能读不到，可改用「粘贴文本」。' },
   text: { label: '来源链接', placeholder: '选填，仅用于标注来源', hint: '粘贴笔记、文档或草稿；AI 只依据这些文字创作。' },
-  topic: { label: '', placeholder: '', hint: 'AI 按选题写出草稿框架。需要具体事实、数据或经历的地方会标成【待补充】，填写后才能导出。' },
+  topic: { label: '', placeholder: '', hint: 'AI 按选题用通用知识写完整内容，并列出发布前需要核对的说法；只有需要你本人信息的地方才会标成【待补充】。' },
 }
 
 function download(bytes: Uint8Array, name: string) {
@@ -276,7 +276,7 @@ export function StudioWorkspace({ initialDraft = null, topicId = null, draftId =
         {topic.status !== 'published' && <button type="button" onClick={() => void markTopicPublished()} className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)]"><CheckCircle2 className="size-3.5" />标记为已发布</button>}
         <a href="/topics" className="text-xs text-[var(--text-secondary)] hover:text-[var(--foreground)]">返回选题库</a>
       </span>
-      <p className="w-full text-xs text-[var(--text-faint)]">已按选题预填，可以直接生成草稿框架：需要真实信息的地方会标成【待补充】，填好才能导出。也可以换成推文、GitHub、网页等素材来写。</p>
+      <p className="w-full text-xs text-[var(--text-faint)]">已按选题预填，可以直接生成完整草稿；发布前请核对 AI 列出的说法。也可以换成推文、GitHub、网页等素材来写。</p>
     </div>}
     <div aria-live="polite">{notice && <p className="rounded-lg bg-[var(--status-good-tint)] px-4 py-3 text-sm text-[var(--status-good-text)]">{notice}</p>}</div>
     {error && <p role="alert" className="rounded-lg bg-[var(--status-critical-tint)] px-4 py-3 text-sm text-[var(--status-critical-text)]">{error}</p>}
@@ -295,7 +295,7 @@ export function StudioWorkspace({ initialDraft = null, topicId = null, draftId =
           <label className="block space-y-2 text-sm">推文原文<textarea rows={6} maxLength={12000} value={text} onChange={(event) => setText(event.target.value)} className={inputClass} disabled={busy} /><span className="block text-xs text-[var(--text-faint)]">填写原文后将直接使用这些素材，不再抓取链接。</span></label>
           <label className="block space-y-2 text-sm">原图链接<textarea rows={3} value={images} onChange={(event) => setImages(event.target.value)} placeholder="https://pbs.twimg.com/media/…" className={inputClass} disabled={busy} /><span className="block text-xs text-[var(--text-faint)]">最多 4 张，每行一个 X 原图地址。纯图片推文可以只补充原图。</span></label>
         </div></details>}
-        <button type="submit" disabled={busy || exporting || (kind === 'text' || kind === 'topic' ? !text.trim() : !url.trim())} className={`${buttonClass} w-full bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]`}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}{busy ? '正在读取与创作…' : draft ? '重新生成草稿' : '生成小红书草稿'}</button>
+        <button type="submit" disabled={busy || exporting || (kind === 'text' || kind === 'topic' ? !text.trim() : !url.trim())} className={`${buttonClass} w-full bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]`}>{busy ? <Loader2 className="size-4 animate-spin" /> : <Sparkles className="size-4" />}{busy ? (kind === 'topic' ? '正在检索资料与创作…' : '正在读取与创作…') : draft ? '重新生成草稿' : '生成小红书草稿'}</button>
         {busy && <button type="button" onClick={() => request.current?.abort()} className={`${buttonClass} w-full bg-[var(--surface-inset)]`}>取消生成</button>}
         <p className="text-xs leading-5 text-[var(--text-faint)]">重新生成会得到一篇新草稿，当前草稿仍保留在草稿箱。{kind === 'x' ? '纯图片推文将依据画面内容创作，无法读取图片时会提示失败。' : ''}编辑内容会自动保存到草稿箱。</p>
       </form>
@@ -307,10 +307,12 @@ export function StudioWorkspace({ initialDraft = null, topicId = null, draftId =
           <p className="whitespace-pre-wrap text-sm leading-7 text-[var(--text-body)]">{draft.copy.summary}</p>
           <details><summary className="cursor-pointer text-xs text-[var(--text-secondary)]">原始素材 · {studioSourceKindLabels[draft.source.kind]} · {draft.source.kind === 'x' ? `@${draft.source.author}` : draft.source.title || draft.source.author} · {draft.source.mode === 'manual' ? '手动素材' : '自动读取'}</summary><p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-[var(--text-secondary)]">{draft.source.text || '纯图片推文，无文字正文。'}</p></details>
           {draft.source.kind !== 'x' ? null : draft.imageMode === 'vision' ? <details><summary className="cursor-pointer text-xs text-[var(--text-secondary)]">查看逐张图片分析（{draft.copy.imageAnalysis.length} 张）</summary><ul className="mt-3 space-y-2 text-sm text-[var(--text-secondary)]">{draft.copy.imageAnalysis.map((item, i) => <li key={i}>原图 {i + 1}：{item}</li>)}</ul></details> : <p className="text-xs text-[var(--muted-foreground)]">本次未分析原图画面，文案和信息卡仅依据推文正文生成。</p>}
+          {(draft.source.references ?? []).length > 0 && <details><summary className="cursor-pointer text-xs text-[var(--text-secondary)]">参考资料（{draft.source.references.length} 篇，按选题自动检索）</summary><ol className="mt-2 list-inside list-decimal space-y-1 text-sm">{draft.source.references.map((reference) => <li key={reference.url}><a href={reference.url} target="_blank" rel="noreferrer" className="text-[var(--text-secondary)] underline-offset-2 hover:underline">{reference.title}</a></li>)}</ol></details>}
           {draft.source.warnings.map((warning) => <p key={warning} className="text-xs leading-5 text-[var(--muted-foreground)]">{warning}</p>)}
         </section>
         <section className="space-y-4 rounded-xl border border-[var(--border)] bg-[var(--card)] p-5">
           <h2 className="text-sm font-semibold">03 / 编辑笔记</h2>
+          {(draft.copy.factChecks ?? []).length > 0 && <div role="note" className="rounded-lg border border-[var(--border)] bg-[var(--surface-subtle)] p-3 text-sm"><p className="font-medium">发布前请核对</p><p className="mt-1 text-xs text-[var(--text-faint)]">这些说法来自 AI 的通用知识，没有素材出处，确认无误或改掉后再发布。</p><ul className="mt-2 list-inside list-disc space-y-1 text-[var(--text-secondary)]">{draft.copy.factChecks.map((item) => <li key={item}>{item}</li>)}</ul></div>}
           {publicationProblems.length > 0 && <div role="status" className="rounded-lg bg-[var(--status-warn-tint)] p-3 text-sm text-[var(--status-warn-text)]"><p>草稿已保留完整内容，请调整以下字段后导出：</p><ul className="mt-2 list-inside list-disc space-y-1">{publicationProblems.map((problem) => <li key={problem}>{problem}</li>)}</ul></div>}
           <label className="block space-y-2 text-sm">标题 <span className="text-xs text-[var(--text-faint)]">{draft.copy.title.length}/20</span><input maxLength={20} value={draft.copy.title} onChange={(event) => updateCopy('title', event.target.value)} className={inputClass} disabled={busy || exporting} /></label>
           <label className="block space-y-2 text-sm">正文 <span className="text-xs text-[var(--text-faint)]">{draft.copy.body.length}/800 · 导出时附带话题与来源</span><textarea rows={9} maxLength={800} value={draft.copy.body} onChange={(event) => updateCopy('body', event.target.value)} className={`${inputClass} leading-7`} disabled={busy || exporting} /></label>

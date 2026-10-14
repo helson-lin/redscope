@@ -213,6 +213,8 @@ API 启动时执行数据库迁移并检查对象存储桶是否可访问。默�
 | `CONTENT_VISION_MODEL` | 兼容服务的视觉模型 |
 | `X_BEARER_TOKEN` | X 公开嵌入数据抓取失败时的 API 回退凭据，可选 |
 | `WEB_SANDBOX_URL` | AI 助手公开网页抓取服务地址 |
+| `GITHUB_TOKEN` | 内容工坊读取 GitHub 素材时使用，提高 API 频率上限，可选 |
+| `TAVILY_API_KEY`、`BRAVE_SEARCH_API_KEY` | 按选题创作时自动检索资料的网页搜索服务，配置其一即可（都配置时优先 Tavily；Brave 的正文经 `WEB_SANDBOX_URL` 读取）。未配置时按 AI 的通用知识写作，可选 |
 
 `CONTENT_AI_*` 只替换内容工坊的模型服务。使用兼容服务处理纯图片素材时，需要配置视觉模型；未配置时会提示错误。AI 生成与视觉分析消耗模型服务额度，编辑、复制、水印和 ZIP 导出在浏览器本地完成。
 

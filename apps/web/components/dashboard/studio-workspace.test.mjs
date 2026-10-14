@@ -124,3 +124,17 @@ test('card editors offer source images and screenshot uploads, and show chosen i
   assert.ok(html.includes(`/api/studio/image?url=${encodeURIComponent('https://pbs.twimg.com/media/example.jpg')}`))
   assert.equal((html.match(/上传截图/g) ?? []).length >= 2, true)
 })
+
+test('drafts with fact checks show a non-blocking review list', () => {
+  const html = renderToStaticMarkup(createElement(StudioWorkspace, { initialDraft: { ...draft, copy: { ...draft.copy, factChecks: ['某组件库支持流式渲染'] } } }))
+  assert.match(html, /发布前请核对/); assert.match(html, /某组件库支持流式渲染/)
+  assert.doesNotMatch(renderToStaticMarkup(createElement(StudioWorkspace, { initialDraft: draft })), /发布前请核对/)
+})
+
+test('researched topic drafts list their references as links', () => {
+  const references = [{ title: 'Rare UI 文档', url: 'https://rareui.dev/docs' }]
+  const html = renderToStaticMarkup(createElement(StudioWorkspace, { initialDraft: { ...draft, source: { ...draft.source, references } } }))
+  assert.match(html, /参考资料（1 篇，按选题自动检索）/)
+  assert.match(html, /href="https:\/\/rareui\.dev\/docs"[^>]*rel="noreferrer"[^>]*>Rare UI 文档</)
+  assert.doesNotMatch(renderToStaticMarkup(createElement(StudioWorkspace, { initialDraft: draft })), /按选题自动检索/)
+})

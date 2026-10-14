@@ -26,7 +26,8 @@ export const studioCardImageSchema = z.discriminatedUnion('kind', [
 export type StudioCardImage = z.infer<typeof studioCardImageSchema>
 
 // 素材来源：X 推文、GitHub 仓库/Release、公开网页文章、手动粘贴的文本，以及选题库里的选题。只有 X 推文支持原图。
-// 选题不是事实来源：按选题生成时，需要具体事实的地方由模型写成【待补充：…】占位，填完才能导出。
+// 选题不是事实来源：按选题生成时由模型用通用知识写完整内容，并列出发布前需要核对的说法；
+// 只有必须由用户本人提供的信息（亲身经历、账号数据）才写成【待补充：…】占位，填完才能导出。
 export const studioSourceKindSchema = z.enum(['x', 'github', 'web', 'text', 'topic'])
 export type StudioSourceKind = z.infer<typeof studioSourceKindSchema>
 
@@ -71,6 +72,8 @@ export const studioSourceSchema = z.object({
   images: z.array(imageUrl).max(4),
   /** 可以放进卡片的素材图片（目前来自 GitHub README），不作为发布参考图导出。 */
   cardImages: z.array(githubImageUrl).max(8).default([]),
+  /** 按选题创作时检索到的参考资料（标题与链接），供核对与标注出处。 */
+  references: z.array(z.object({ title: z.string().max(300), url: z.string().url().max(2000) })).max(10).default([]),
   mode: z.enum(['public', 'api', 'manual']),
   warnings: z.array(z.string().max(500)).max(10),
   ownWork: z.boolean().default(false),
@@ -90,6 +93,8 @@ export const studioCopySchema = z.object({
   title: z.string().trim().min(1).max(20),
   body: z.string().trim().min(1).max(800),
   tags: z.array(z.string().trim().regex(/^[\p{L}\p{N}_]{1,15}$/u)).min(1).max(5),
+  /** 按选题用通用知识写作时，正文里发布前需要核对的具体说法；其他素材类型为空。 */
+  factChecks: z.array(z.string().trim().min(1).max(300)).max(10).default([]),
 })
 
 // Analysis and editable drafts have no platform length limit. Keep the complete
@@ -100,6 +105,7 @@ export const studioDraftCopySchema = studioCopySchema.extend({
   title: z.string().trim().min(1).max(200),
   body: z.string().trim().min(1).max(8000),
   tags: z.array(z.string().trim().min(1).max(100)).min(1).max(20),
+  factChecks: z.array(z.string().trim().min(1).max(500)).max(10).default([]),
 })
 
 export const studioPublicationCopySchema = studioCopySchema.pick({

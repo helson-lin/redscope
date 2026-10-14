@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { studioRequestSchema, tweetSourceSchema } from '@redscope/contracts'
-import { createStudioRoutes, detectImageType, generateStudioDraft, maxGenerationAttempts, maxStudioAssetBytes, parseTweetUrl, readStudioSource, readTweetSource, studioRoutes, validateStudioRequestUrl } from './content-studio.ts'
+import { readTopicSource as readTopicSourceFor } from './studio-sources.ts'
+import { createStudioRoutes, withResearch, detectImageType, generateStudioDraft, maxGenerationAttempts, maxStudioAssetBytes, parseTweetUrl, readStudioSource, readTweetSource, studioRoutes, validateStudioRequestUrl } from './content-studio.ts'
 
 const url = 'https://x.com/example/status/1234567890123456789'
 const photo = 'https://pbs.twimg.com/media/example.jpg'
@@ -469,7 +470,7 @@ test('own-work sources switch to first person and keep the flag on the draft', a
   }, { DEEPSEEK_API_KEY: 'test' })
 })
 
-test('topic sources generate a framework with placeholders instead of invented facts', async () => {
+test('topic sources write complete copy from general knowledge, list fact checks and forbid invented experience', async () => {
   await mockProvider(async () => {
     const result = await generateStudioDraft(studioRequestSchema.parse({ kind: 'topic', text: '选题：实测 3 款 AI 选题工具\n切入角度：同题对比' }))
     assert.deepEqual([result.source.kind, result.source.url], ['topic', ''])
@@ -477,7 +478,11 @@ test('topic sources generate a framework with placeholders instead of invented f
     assert.equal(String(request), 'https://api.deepseek.com/chat/completions')
     const body = JSON.parse(String(init?.body))
     assert.match(body.messages[0].content, /把提供的选题素材转成小红书图文草稿/)
-    assert.match(body.messages[0].content, /写成「【待补充：说明需要补充什么】」占位/)
+    assert.match(body.messages[0].content, /用你掌握的通用知识写出可以直接发布的完整笔记/)
+    assert.match(body.messages[0].content, /不虚构个人经历或场景/)
+    assert.match(body.messages[0].content, /不写具体价格、版本号、Star 数/)
+    assert.match(body.messages[0].content, /factChecks（字符串数组）/)
+    assert.doesNotMatch(body.messages[0].content, /根据实际提供的正文和原图写/)
     assert.match(body.messages[1].content, /素材来源：选题\n来源作者（仅标注归属）：选题库\n来源标题：实测 3 款 AI 选题工具\n来源链接（仅标注归属，不作为创作主题）：无/)
     return completion(copy)
   }, { DEEPSEEK_API_KEY: 'test' })
@@ -539,4 +544,71 @@ test('image proxy serves GitHub repository images and still rejects other hosts'
   for (const url of ['https://evil.example/x.png', 'https://raw.githubusercontent.com/o/r/main/logo.svg', 'http://raw.githubusercontent.com/o/r/main/a.png']) {
     assert.equal((await studioRoutes.request(`/image?url=${encodeURIComponent(url)}`)).status, 400, url)
   }
+})
+
+test('non-topic sources keep strict grounding and default to no fact checks', async () => {
+  await mockProvider(async () => {
+    const result = await generateStudioDraft(studioRequestSchema.parse({ kind: 'text', text: '原文' }))
+    assert.deepEqual(result.copy.factChecks, [])
+  }, async (_request, init) => {
+    const body = JSON.parse(String(init?.body))
+    assert.match(body.messages[0].content, /根据实际提供的正文和原图写/)
+    assert.doesNotMatch(body.messages[0].content, /factChecks|通用知识/)
+    return completion(copy)
+  }, { DEEPSEEK_API_KEY: 'test' })
+  await mockProvider(async () => {
+    const result = await generateStudioDraft(studioRequestSchema.parse({ kind: 'topic', text: '选题：A' }))
+    assert.deepEqual(result.copy.factChecks, ['A 组件库支持流式渲染'])
+  }, async () => completion({ ...copy, factChecks: ['A 组件库支持流式渲染'] }), { DEEPSEEK_API_KEY: 'test' })
+})
+
+test('withResearch adds references for topics, falls back on failures and skips other sources', async () => {
+  const topic = readTopicSourceFor({ text: '选题：Rare UI 怎么样' })
+  const names = ['TAVILY_API_KEY', 'BRAVE_SEARCH_API_KEY', 'DEEPSEEK_API_KEY']
+  const previous = names.map((name) => process.env[name])
+  const originalFetch = globalThis.fetch
+  try {
+    names.forEach((name) => delete process.env[name])
+    assert.match((await withResearch(topic)).warnings.join(), /没有配置网页搜索服务/)
+
+    Object.assign(process.env, { TAVILY_API_KEY: 't', DEEPSEEK_API_KEY: 'd' })
+    globalThis.fetch = async (input) => String(input).includes('chat/completions')
+      ? Response.json({ choices: [{ message: { content: JSON.stringify({ queries: ['Rare UI'] }) } }] })
+      : Response.json({ results: [{ title: 'Rare UI 文档', url: 'https://rareui.dev/docs', raw_content: 'Rare UI 是一个 React 组件库，提供动效丰富的组件。这是一段用于测试的较长资料正文，确保摘录长度超过最少字数的过滤门槛。' }] })
+    const researched = await withResearch(topic)
+    assert.deepEqual(researched.references, [{ title: 'Rare UI 文档', url: 'https://rareui.dev/docs' }])
+    assert.match(researched.text, /\[1\] Rare UI 文档/)
+    assert.match(researched.warnings.join(), /已检索 1 篇资料/)
+
+    globalThis.fetch = async () => new Response('x', { status: 500 })
+    const failed = await withResearch(topic)
+    assert.deepEqual(failed.references, [])
+    assert.match(failed.warnings.join(), /资料检索失败/)
+
+    const text = { ...topic, kind: 'text' as const }
+    assert.equal(await withResearch(text), text)
+  } finally {
+    globalThis.fetch = originalFetch
+    names.forEach((name, index) => { if (previous[index] === undefined) delete process.env[name]; else process.env[name] = previous[index] })
+  }
+})
+
+test('topic drafts with references tell the model to ground facts in them', async () => {
+  await mockProvider(async () => {
+    process.env.TAVILY_API_KEY = 't'
+    try {
+      const result = await generateStudioDraft(studioRequestSchema.parse({ kind: 'topic', text: '选题：Rare UI 怎么样' }))
+      assert.equal(result.source.references.length, 1)
+    } finally { delete process.env.TAVILY_API_KEY }
+  }, async (request, init) => {
+    const target = String(request)
+    if (target === 'https://api.tavily.com/search') return json({ results: [{ title: 'Rare UI 文档', url: 'https://rareui.dev/docs', raw_content: 'Rare UI 是一个 React 组件库，提供动效丰富的组件。这是一段用于测试的较长资料正文，确保摘录长度超过最少字数的过滤门槛。' }] })
+    const body = JSON.parse(String(init?.body))
+    if (body.max_tokens === 300) return completion({ queries: ['Rare UI'], subjects: ['Rare UI'] })
+    assert.match(body.messages[0].content, /具体事实以参考资料为准/)
+    assert.match(body.messages[0].content, /不要把笔记写成泛泛的同类盘点/)
+    assert.match(body.messages[1].content, /选题核心对象：Rare UI/)
+    assert.match(body.messages[1].content, /\[1\]（直接相关） Rare UI 文档/)
+    return completion(copy)
+  }, { DEEPSEEK_API_KEY: 'test' })
 })

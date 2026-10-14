@@ -68,6 +68,9 @@ async function captureQr(page: Page) {
 async function watchAttempt(attempt: Attempt) {
   const page = attempt.context.pages()[0]
   let nickname: string | null = null
+  // 页面崩溃后 page.url() 仍返回登录地址，轮询会一直停在「等待扫码」；直接判为失败，让用户重新获取二维码
+  let crashed = false
+  page.on('crash', () => { crashed = true })
   page.on('response', async (response) => {
     if (!response.url().startsWith(`${creatorOrigin}/api/galaxy/user/info`)) return
     const body = await response.json().catch(() => null) as { data?: { userName?: unknown } } | null
@@ -81,6 +84,11 @@ async function watchAttempt(attempt: Attempt) {
         break
       }
       await randomDelay(pollIntervalMinMs, pollIntervalMaxMs)
+      if (crashed) {
+        attempt.status = 'failed'
+        attempt.error = '登录页面意外崩溃，请重新获取二维码'
+        break
+      }
       if (!isLoginUrl(page.url())) {
         // 登录后首页会请求用户信息，等它回来再导出会话，Cookie 也更完整
         await page.waitForLoadState('domcontentloaded')

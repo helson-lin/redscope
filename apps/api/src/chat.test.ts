@@ -153,6 +153,7 @@ test('system prompt carries precomputed account benchmarks, selected-note compar
   }, new Date('2026-10-13T00:00:00Z'))
   assert.match(prompt, /定位\/赛道：AI 工具测评/)
   assert.match(prompt, /账号目标是互动与种草/)
+  assert.match(prompt, /实际内容方向明显不一致时，以实际内容为准给建议，并提醒用户更新账号画像/)
   assert.match(prompt, /- 视频（4 篇）：观看中位数 250/)
   assert.match(prompt, /\[d\] 笔记d \| 视频 \| 发布 30 天/)
   assert.match(prompt, /《笔记d》\n对比口径：比较当前累计值/)

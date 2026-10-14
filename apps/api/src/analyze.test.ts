@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { contentItemSchema, type AccountProfile, type ContentItem } from '@redscope/contracts'
-import { analyzeContentItem, buildAnalyzePrompt } from './analyze.ts'
+import { analyzeContentItem, buildAnalyzePrompt, maxAnalyzeAttempts, maxContextTitles } from './analyze.ts'
 
 const now = new Date('2026-10-13T00:00:00Z')
 
@@ -86,4 +86,44 @@ test('analyzeContentItem rejects missing keys, invalid JSON and malformed output
   await withDeepSeek({ ...validReply, topicSuggestions: [] }, async () => {
     await assert.rejects(analyzeContentItem(items[0], items), /格式不符合预期/)
   })
+})
+
+test('buildAnalyzePrompt lists the account\'s other titles by views and keeps suggestions on the note\'s real subject', () => {
+  const prompt = buildAnalyzePrompt(items[2], items, { now, profile })
+  const section = prompt.split('账号其他笔记的标题')[1].split('要求：')[0]
+  assert.deepEqual(section.match(/《[^》]+》/g), ['《笔记viral》', '《笔记t》', '《笔记c》', '《笔记a》'])
+  assert.match(prompt, /专有名词.*不要猜测它的用途或品类/)
+  assert.match(prompt, /账号画像与实际内容方向不一致，建议更新账号画像/)
+  assert.match(prompt, /必须围绕本篇的实际主题.*不能把主题改造成别的领域/)
+  assert.doesNotMatch(prompt, /需落在账号定位与内容支柱内/)
+  const many = Array.from({ length: 30 }, (_, index) => note(`n${index}`, index))
+  const capped = buildAnalyzePrompt(many[0], many, { now }).split('账号其他笔记的标题')[1].split('要求：')[0]
+  assert.equal(capped.match(/《/g)?.length, maxContextTitles)
+  assert.match(buildAnalyzePrompt(items[0], [items[0]], { now }), /暂无其他笔记/)
+})
+
+test('analyzeContentItem retries malformed output once and does not retry HTTP errors', async () => {
+  const originalFetch = globalThis.fetch
+  const originalKey = process.env.DEEPSEEK_API_KEY
+  process.env.DEEPSEEK_API_KEY = 'test-key'
+  let calls = 0
+  try {
+    globalThis.fetch = async () => Response.json({ choices: [{ message: { content: (calls += 1) === 1 ? '{"summary":' : JSON.stringify(validReply) } }] })
+    assert.equal((await analyzeContentItem(items[0], items)).summary, validReply.summary)
+    assert.equal(calls, 2)
+
+    calls = 0
+    globalThis.fetch = async () => { calls += 1; return Response.json({ choices: [{ message: { content: '' } }] }) }
+    await assert.rejects(analyzeContentItem(items[0], items), /内容为空/)
+    assert.equal(calls, maxAnalyzeAttempts)
+
+    calls = 0
+    globalThis.fetch = async () => { calls += 1; return new Response('busy', { status: 503 }) }
+    await assert.rejects(analyzeContentItem(items[0], items), /503/)
+    assert.equal(calls, 1)
+  } finally {
+    globalThis.fetch = originalFetch
+    if (originalKey === undefined) delete process.env.DEEPSEEK_API_KEY
+    else process.env.DEEPSEEK_API_KEY = originalKey
+  }
 })
