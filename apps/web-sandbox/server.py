@@ -12,6 +12,10 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 MAX_RESPONSE_BYTES = 2_500_000
 MAX_TEXT_CHARS = 16_000
+MAX_FEED_CHARS = 1_000_000
+PAGE_ACCEPT = "text/html,text/plain,application/xhtml+xml"
+FEED_ACCEPT = "application/rss+xml,application/atom+xml,application/xml,text/xml;q=0.9,*/*;q=0.1"
+FEED_TYPES = ("application/rss+xml", "application/atom+xml", "application/xml", "text/xml", "application/rdf+xml")
 META_MARKER = b"\n__REDSCOPE_FETCH_META__"
 
 
@@ -78,7 +82,8 @@ def public_target(raw_url):
     return url, host, port, f"[{address}]" if ":" in address else address
 
 
-def fetch_page(raw_url):
+def fetch_body(raw_url, accept):
+    """Fetch a public URL with pinned DNS and revalidated redirects; returns (url, host, content_type, body)."""
     current_url = raw_url
     started = time.monotonic()
     for redirect_count in range(4):
@@ -91,7 +96,7 @@ def fetch_page(raw_url):
             "--proto", "=http,https", "--noproxy", "*", "--proxy", "",
             "--connect-timeout", "4", "--max-time", f"{remaining:.1f}", "--max-filesize", str(MAX_RESPONSE_BYTES),
             "--resolve", f"{host}:{port}:{address}",
-            "--user-agent", "RedScopeWebReader/1.0", "--header", "Accept: text/html,text/plain,application/xhtml+xml",
+            "--user-agent", "RedScopeWebReader/1.0", "--header", f"Accept: {accept}",
             "--write-out", "\n__REDSCOPE_FETCH_META__%{http_code}|%{content_type}|%{redirect_url}", url,
         ]
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -127,28 +132,51 @@ def fetch_page(raw_url):
             continue
         if not status.startswith("2"):
             raise ValueError(f"网页返回 HTTP {status}")
-        if not any(content_type.lower().startswith(prefix) for prefix in ("text/html", "text/plain", "application/xhtml+xml")):
-            raise ValueError("只支持 HTML 或纯文本网页")
-        charset = re.search(r"charset=([\w-]+)", content_type, re.IGNORECASE)
-        encoding = charset.group(1) if charset else "utf-8"
-        try:
-            decoded = body.decode(encoding, "replace")
-        except LookupError:
-            decoded = body.decode("utf-8", "replace")
-        if content_type.lower().startswith("text/plain"):
-            title, text = host, decoded
-        else:
-            parser = PageText()
-            parser.feed(decoded)
-            title = " ".join(" ".join(parser.title).split()) or host
-            text = "\n".join(" ".join(part.split()) for part in "".join(parser.parts).splitlines() if part.strip())
-        return {"url": url, "title": title[:240], "content": text[:MAX_TEXT_CHARS]}
+        return url, host, content_type, body
     raise ValueError("网页跳转次数超过 3 次")
+
+
+def decode_body(body, content_type):
+    charset = re.search(r"charset=([\w-]+)", content_type, re.IGNORECASE)
+    encoding = charset.group(1) if charset else "utf-8"
+    try:
+        return body.decode(encoding, "replace")
+    except LookupError:
+        return body.decode("utf-8", "replace")
+
+
+def fetch_page(raw_url):
+    url, host, content_type, body = fetch_body(raw_url, PAGE_ACCEPT)
+    if not any(content_type.lower().startswith(prefix) for prefix in ("text/html", "text/plain", "application/xhtml+xml")):
+        raise ValueError("只支持 HTML 或纯文本网页")
+    decoded = decode_body(body, content_type)
+    if content_type.lower().startswith("text/plain"):
+        title, text = host, decoded
+    else:
+        parser = PageText()
+        parser.feed(decoded)
+        title = " ".join(" ".join(parser.title).split()) or host
+        text = "\n".join(" ".join(part.split()) for part in "".join(parser.parts).splitlines() if part.strip())
+    return {"url": url, "title": title[:240], "content": text[:MAX_TEXT_CHARS]}
+
+
+def fetch_feed(raw_url):
+    """Fetch an RSS/Atom document and return its raw XML (no parsing, no script execution)."""
+    url, _, content_type, body = fetch_body(raw_url, FEED_ACCEPT)
+    decoded = decode_body(body, content_type)
+    lowered = content_type.lower()
+    looks_like_feed = re.match(r"\ufeff?\s*(<\?xml|<rss|<feed|<rdf:RDF)", decoded[:500], re.IGNORECASE)
+    if not lowered.startswith(FEED_TYPES) and not (lowered.startswith(("text/plain", "text/html")) and looks_like_feed):
+        raise ValueError("不是 RSS 或 Atom 订阅")
+    if len(decoded) > MAX_FEED_CHARS:
+        raise ValueError("订阅内容超过 1 MB 限制")
+    return {"url": url, "content": decoded}
 
 
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
-        if self.path != "/fetch":
+        handlers = {"/fetch": fetch_page, "/feed": fetch_feed}
+        if self.path not in handlers:
             self.respond(404, {"error": "Not found"})
             return
         try:
@@ -158,7 +186,7 @@ class Handler(BaseHTTPRequestHandler):
             request = json.loads(self.rfile.read(length))
             if not isinstance(request, dict):
                 raise ValueError("请求格式不正确")
-            result = fetch_page(request.get("url"))
+            result = handlers[self.path](request.get("url"))
             self.respond(200, result)
         except (ValueError, OSError, UnicodeError) as error:
             self.respond(400, {"error": str(error)})

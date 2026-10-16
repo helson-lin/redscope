@@ -1,4 +1,4 @@
-import { accountProfileSchema, type AccountProfileUpdate, studioDraftSummarySchema, studioDraftSummaryListSchema, studioStoredDraftSchema, type StudioStoredDraft, studioDraftRecordSchema, trackedDraftListSchema, type StudioDraftRecordInput, topicListSchema, topicSchema, type TopicCreateInput, type TopicStatus, type TopicUpdate, appSettingsSchema, type AppSettingsUpdate, contentItemGrowthListSchema, contentItemSchema, contentItemSnapshotListSchema, importSummaryListSchema, noteDetailSummarySchema, type ContentItem, type ContentItemUpdate, xhsConnectionSchema, xhsImportResultSchema, xhsLoginAttemptSchema, type XhsImportResult } from '@redscope/contracts'
+import { feedItemSchema, feedItemListSchema, feedSourceSchema, feedSourceListSchema, feedStatusSchema, type FeedItemStatus, type FeedJobKind, type FeedSourceCreateInput, type FeedSourceUpdate, accountProfileSchema, type AccountProfileUpdate, studioDraftSummarySchema, studioDraftSummaryListSchema, studioStoredDraftSchema, type StudioStoredDraft, studioDraftRecordSchema, trackedDraftListSchema, type StudioDraftRecordInput, topicListSchema, topicSchema, type TopicCreateInput, type TopicStatus, type TopicUpdate, appSettingsSchema, type AppSettingsUpdate, contentItemGrowthListSchema, contentItemSchema, contentItemSnapshotListSchema, importSummaryListSchema, noteDetailSummarySchema, type ContentItem, type ContentItemUpdate, xhsConnectionSchema, xhsImportResultSchema, xhsLoginAttemptSchema, type XhsImportResult } from '@redscope/contracts'
 
 type ImportResponse = {
   data: XhsImportResult
@@ -324,6 +324,132 @@ export async function updateTopic(id: string, update: TopicUpdate) {
  */
 export async function deleteTopic(id: string) {
   await parseResponse(await fetch(`/api/topics/${encodeURIComponent(id)}`, { method: 'DELETE' }))
+}
+
+/**
+ * 读取选题池状态（正在运行的任务、最近一次采集与选题、下次定时采集时间、是否配置了模型）。
+ * @returns 已校验的状态。
+ * @throws Error 请求失败或响应格式不符时。
+ */
+export async function fetchFeedStatus() {
+  const response = await parseResponse(await fetch('/api/feeds/status'))
+  return feedStatusSchema.parse(((await response.json()) as { data: unknown }).data)
+}
+
+/**
+ * 读取全部信息源（按添加时间排序）。
+ * @returns 已校验的信息源列表。
+ * @throws Error 请求失败或响应格式不符时。
+ */
+export async function fetchFeedSources() {
+  const response = await parseResponse(await fetch('/api/feeds/sources'))
+  return feedSourceListSchema.parse(((await response.json()) as { data: unknown }).data)
+}
+
+/**
+ * 添加信息源；同类型同目标已存在时服务端不新建，返回已有信息源。
+ * @param input 类型、目标、名称和可选权重（默认 3）。
+ * @returns source 为新建或已有的信息源，created 表示是否新建。
+ * @throws Error 目标格式不正确（服务端给出正确写法）、请求失败或响应格式不符时。
+ */
+export async function createFeedSource(input: FeedSourceCreateInput) {
+  const response = await parseResponse(await fetch('/api/feeds/sources', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  }))
+  const body = await response.json() as { data: unknown; created: boolean }
+  return { source: feedSourceSchema.parse(body.data), created: body.created === true }
+}
+
+/**
+ * 修改信息源的名称、权重或启用状态。
+ * @param id 信息源 id。
+ * @param update 要修改的字段。
+ * @returns 更新后的信息源。
+ * @throws Error 信息源不存在、请求失败或响应格式不符时。
+ */
+export async function updateFeedSource(id: string, update: FeedSourceUpdate) {
+  const response = await parseResponse(await fetch(`/api/feeds/sources/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(update),
+  }))
+  return feedSourceSchema.parse(((await response.json()) as { data: unknown }).data)
+}
+
+/**
+ * 在后台只采集一个信息源（停用的信息源也可以手动采集）。
+ * @param id 信息源 id。
+ * @returns 启动后的选题池状态（running 为 collect，runningSourceId 为该信息源）。
+ * @throws Error 信息源不存在、已有任务在运行（409）或请求失败时。
+ */
+export async function collectFeedSource(id: string) {
+  const response = await parseResponse(await fetch(`/api/feeds/sources/${encodeURIComponent(id)}/collect`, { method: 'POST' }))
+  return feedStatusSchema.parse(((await response.json()) as { data: unknown }).data)
+}
+
+/**
+ * 删除信息源；已采集的内容保留。
+ * @param id 信息源 id。
+ * @throws Error 信息源不存在或请求失败时。
+ */
+export async function deleteFeedSource(id: string) {
+  await parseResponse(await fetch(`/api/feeds/sources/${encodeURIComponent(id)}`, { method: 'DELETE' }))
+}
+
+/**
+ * 读取最近采集的内容（按发布时间倒序，最多 200 条）。
+ * @param options.status 可选，只返回该状态的内容。
+ * @param options.days 时间范围（1-30 天），默认 7。
+ * @returns 已校验的内容列表。
+ * @throws Error 请求失败或响应格式不符时。
+ */
+export async function fetchFeedItems(options: { status?: FeedItemStatus; days?: number } = {}) {
+  const query = new URLSearchParams()
+  if (options.status) query.set('status', options.status)
+  if (options.days) query.set('days', String(options.days))
+  const response = await parseResponse(await fetch(`/api/feeds/items${query.size ? `?${query}` : ''}`))
+  return feedItemListSchema.parse(((await response.json()) as { data: unknown }).data)
+}
+
+/**
+ * 忽略或恢复一条内容；已被选成选题的内容不会被修改。
+ * @param id 内容 id。
+ * @param status ignored 忽略，new 恢复为待选。
+ * @returns 服务端的最新内容。
+ * @throws Error 内容不存在、请求失败或响应格式不符时。
+ */
+export async function updateFeedItem(id: string, status: 'new' | 'ignored') {
+  const response = await parseResponse(await fetch(`/api/feeds/items/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status }),
+  }))
+  return feedItemSchema.parse(((await response.json()) as { data: unknown }).data)
+}
+
+/**
+ * 把一条采集内容加入选题库，并标记为已选。
+ * @param id 内容 id。
+ * @returns topicId 为新建或已有选题的 id；created 为 false 表示内容已经是选题，或选题库已有同名选题。
+ * @throws Error 内容不存在或请求失败时。
+ */
+export async function promoteFeedItem(id: string) {
+  const response = await parseResponse(await fetch(`/api/feeds/items/${encodeURIComponent(id)}/topic`, { method: 'POST' }))
+  const body = await response.json() as { data: { topicId: string; created: boolean } }
+  return { topicId: String(body.data.topicId), created: body.data.created === true }
+}
+
+/**
+ * 在后台启动采集或 AI 选题任务。
+ * @param kind collect 立即采集，pick 立即 AI 选题。
+ * @returns 启动后的选题池状态（running 为该任务）。
+ * @throws Error 没有启用的信息源、未配置模型、已有任务在运行（409）或请求失败时。
+ */
+export async function startFeedJob(kind: FeedJobKind) {
+  const response = await parseResponse(await fetch(`/api/feeds/${kind}`, { method: 'POST' }))
+  return feedStatusSchema.parse(((await response.json()) as { data: unknown }).data)
 }
 
 /**

@@ -20,15 +20,17 @@ export function filterTopics(topics: Topic[], filter: TopicFilter): Topic[] {
   })
 }
 
+export type TopicScoreTier = 'high' | 'medium' | 'low'
+
 /**
- * 统计各状态的选题数量。
- * @param topics 选题列表。
- * @returns 每个状态（含 0）及 active、all 的数量。
+ * 选题池 AI 评分的分档，用于标签配色。
+ * @param score 0-100 的评分。
+ * @returns 75 分及以上为 high，60-74 为 medium，60 以下为 low。
  */
-export function countTopicsByStatus(topics: Topic[]): Record<TopicStatus | 'active' | 'all', number> {
-  const counts = Object.fromEntries(topicStatusSchema.options.map((status) => [status, 0])) as Record<TopicStatus, number>
-  for (const topic of topics) counts[topic.status] += 1
-  return { ...counts, active: activeTopicStatuses.reduce((sum, status) => sum + counts[status], 0), all: topics.length }
+export function topicScoreTier(score: number): TopicScoreTier {
+  if (score >= 75) return 'high'
+  if (score >= 60) return 'medium'
+  return 'low'
 }
 
 /** 内容工坊「创作方向」输入框的长度上限。 */
@@ -40,14 +42,15 @@ export const studioTextMaxLength = 12000
 /**
  * 把选题转成内容工坊「选题」素材的说明文本。
  * @param topic 选题。
- * @returns 第一行为「选题：标题」，之后依次是已填写的内容支柱、切入角度、为什么值得做和备注；不超过 studioTextMaxLength。
+ * @returns 第一行为「选题：标题」，之后依次是已填写的内容支柱、切入角度、为什么值得做、备注和参考来源（选题池的原文链接）；不超过 studioTextMaxLength。
  */
-export function topicStudioBrief(topic: Pick<Topic, 'title' | 'angle' | 'pillar' | 'rationale' | 'note'>): string {
+export function topicStudioBrief(topic: Pick<Topic, 'title' | 'angle' | 'pillar' | 'rationale' | 'note'> & { sourceLinks?: Topic['sourceLinks'] }): string {
   const lines = [`选题：${topic.title}`]
   if (topic.pillar) lines.push(`内容支柱：${topic.pillar}`)
   if (topic.angle) lines.push(`切入角度：${topic.angle}`)
   if (topic.rationale) lines.push(`为什么值得做：${topic.rationale}`)
   if (topic.note) lines.push(`备注：${topic.note}`)
+  if (topic.sourceLinks?.length) lines.push('参考来源：', ...topic.sourceLinks.map((link) => `- ${link.title} ${link.url}`))
   return lines.join('\n').slice(0, studioTextMaxLength)
 }
 

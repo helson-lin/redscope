@@ -2,12 +2,12 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Topic } from '@redscope/contracts'
 import { createTopic, deleteTopic, fetchTopics, updateTopic } from './import-api.ts'
-import { countTopicsByStatus, filterTopics, studioDirectionMaxLength, studioTextMaxLength, topicStudioBrief, topicStudioDirection } from './topics.ts'
+import { filterTopics, topicScoreTier, studioDirectionMaxLength, studioTextMaxLength, topicStudioBrief, topicStudioDirection } from './topics.ts'
 
 const id = '00000000-0000-4000-8000-000000000001'
 function topic(overrides: Partial<Topic> = {}): Topic {
   return {
-    id, title: '选题', angle: '', rationale: '', pillar: null, note: '', status: 'idea', source: 'manual', sourceItemId: null, sourceItemTitle: null,
+    id, title: '选题', angle: '', rationale: '', pillar: null, note: '', status: 'idea', source: 'manual', sourceItemId: null, sourceItemTitle: null, score: null, sourceLinks: [],
     createdAt: '2026-10-13T00:00:00.000Z', updatedAt: '2026-10-13T00:00:00.000Z', ...overrides,
   }
 }
@@ -25,12 +25,6 @@ test('filterTopics handles active/all/specific statuses and pillar filters', () 
   assert.equal(filterTopics(topics, { status: 'published', pillar: null }).length, 1)
   assert.equal(filterTopics(topics, { status: 'all', pillar: '教程' }).length, 2)
   assert.equal(filterTopics(topics, { status: 'active', pillar: '' }).length, 1)
-})
-
-test('countTopicsByStatus includes zero counts and aggregates', () => {
-  const counts = countTopicsByStatus([topic(), topic({ status: 'planned' }), topic({ status: 'dropped' })])
-  assert.deepEqual(counts, { idea: 1, planned: 1, drafting: 0, published: 0, dropped: 1, active: 2, all: 3 })
-  assert.equal(countTopicsByStatus([]).all, 0)
 })
 
 test('topicStudioDirection includes filled fields and respects the studio length limit', () => {
@@ -75,4 +69,9 @@ test('topicStudioBrief lists the filled topic fields with the title first and re
   assert.equal(topicStudioBrief({ title: 'A', angle: '', pillar: null, rationale: '', note: '' }), '选题：A')
   assert.equal(topicStudioBrief({ title: 'A', angle: '对比', pillar: '测评', rationale: '收藏高', note: '用自己的项目' }), '选题：A\n内容支柱：测评\n切入角度：对比\n为什么值得做：收藏高\n备注：用自己的项目')
   assert.equal(topicStudioBrief({ title: 'A', angle: '', pillar: null, rationale: '长'.repeat(20000), note: '' }).length, studioTextMaxLength)
+  assert.equal(topicStudioBrief({ title: 'A', angle: '', pillar: null, rationale: '', note: '', sourceLinks: [{ title: 'MCP spec', url: 'https://a.example.com/1' }] }), '选题：A\n参考来源：\n- MCP spec https://a.example.com/1')
+})
+
+test('topicScoreTier splits scores at 75 and 60', () => {
+  assert.deepEqual([100, 75, 74, 60, 59, 0].map(topicScoreTier), ['high', 'high', 'medium', 'medium', 'low', 'low'])
 })

@@ -15,6 +15,8 @@ import { createTopicRoutes } from "./topics.ts";
 import { createPublishedRoutes, trackDrafts } from "./published.ts";
 import { dbPublishedStore } from "./published-store.ts";
 import { createDraftRoutes } from "./drafts.ts";
+import { createFeedRoutes, createFeedRunner, startFeedScheduler } from "./feeds.ts";
+import { dbFeedStore } from "./feed-store.ts";
 import {
   chatRequestSchema,
   chatWithAccount,
@@ -543,6 +545,8 @@ app.route(
 );
 
 app.route("/api/published", createPublishedRoutes(dbPublishedStore));
+const feedRunner = createFeedRunner(dbFeedStore);
+app.route("/api/feeds", createFeedRoutes(dbFeedStore, feedRunner));
 app.route(
   "/api/drafts",
   createDraftRoutes({
@@ -597,6 +601,7 @@ if (backfilledCount)
   console.log(`Backfilled ${backfilledCount} content item ids`);
 await checkObjectStorage();
 await startSyncScheduler();
+await startFeedScheduler(dbFeedStore, feedRunner);
 serve({ fetch: app.fetch, port }, (info) => {
   console.log(`RedScope API listening on http://localhost:${info.port}`);
 });
