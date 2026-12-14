@@ -9,16 +9,16 @@
 <p align="center">小红书数据分析与 AI 内容创作工作台</p>
 
 <p align="center">
-  <a href="https://github.com/helson-lin/redscope/stargazers"><img src="https://img.shields.io/github/stars/helson-lin/redscope?style=flat-square&amp;logo=github&amp;label=Stars" alt="GitHub Stars" /></a>
-  <a href="https://github.com/helson-lin/redscope/forks"><img src="https://img.shields.io/github/forks/helson-lin/redscope?style=flat-square&amp;logo=github&amp;label=Forks" alt="GitHub Forks" /></a>
-  <a href="https://github.com/helson-lin/redscope/issues"><img src="https://img.shields.io/github/issues/helson-lin/redscope?style=flat-square&amp;label=Issues" alt="GitHub Issues" /></a>
-  <a href="https://github.com/helson-lin/redscope/commits"><img src="https://img.shields.io/github/last-commit/helson-lin/redscope?style=flat-square&amp;label=Last%20commit" alt="GitHub Last Commit" /></a>
+  <a href="https://github.com/helson-lin/redscope/stargazers"><img src="https://img.shields.io/github/stars/helson-lin/redscope?style=flat-square&logo=github&label=Stars" alt="GitHub Stars" /></a>
+  <a href="https://github.com/helson-lin/redscope/forks"><img src="https://img.shields.io/github/forks/helson-lin/redscope?style=flat-square&logo=github&label=Forks" alt="GitHub Forks" /></a>
+  <a href="https://github.com/helson-lin/redscope/issues"><img src="https://img.shields.io/github/issues/helson-lin/redscope?style=flat-square&label=Issues" alt="GitHub Issues" /></a>
+  <a href="https://github.com/helson-lin/redscope/commits"><img src="https://img.shields.io/github/last-commit/helson-lin/redscope?style=flat-square&label=Last%20commit" alt="GitHub Last Commit" /></a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Next.js-16-000000?style=flat-square&amp;logo=nextdotjs&amp;logoColor=white" alt="Next.js 16" />
-  <img src="https://img.shields.io/badge/React-19-149ECA?style=flat-square&amp;logo=react&amp;logoColor=white" alt="React 19" />
-  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&amp;logo=typescript&amp;logoColor=white" alt="TypeScript" />
+  <img src="https://img.shields.io/badge/Next.js-16-000000?style=flat-square&logo=nextdotjs&logoColor=white" alt="Next.js 16" />
+  <img src="https://img.shields.io/badge/React-19-149ECA?style=flat-square&logo=react&logoColor=white" alt="React 19" />
+  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
 </p>
 
 RedScope 是小红书创作者的数据导入、分析与内容创作工作台。支持手动导入创作者中心报表、扫码后定时同步、账号趋势与笔记表现分析，以及将单条 X 推文和配图整理成可编辑的小红书图文草稿。
